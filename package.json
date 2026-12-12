@@ -1,0 +1,27 @@
+{
+  "name": "vai-chover",
+  "version": "0.9.3",
+  "private": true,
+  "main": "index.js",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "doctor": "npx expo-doctor"
+  },
+  "dependencies": {
+    "expo": "~56.0.0",
+    "react": "19.2.3",
+    "react-native": "0.85.3",
+    "react-dom": "19.2.3",
+    "react-native-web": "~0.21.0",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "react-native-svg": "15.15.4",
+    "react-native-safe-area-context": "~5.7.0",
+    "expo-location": "~56.0.26",
+    "expo-notifications": "~56.0.26",
+    "expo-task-manager": "~56.0.27",
+    "expo-background-task": "~56.0.27",
+    "expo-crypto": "~56.0.5",
+    "@expo/app-integrity": "~56.0.3"
+  }
+}
