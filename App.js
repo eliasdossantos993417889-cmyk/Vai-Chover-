@@ -43,7 +43,7 @@ return <View accessible accessibilityLabel="Ilustração noturna de uma cidade s
 const labelCity=p=>p.name+' · '+(p.admin1||'Brasil');
 const same=(a,b)=>a&&b&&String(a.id)===String(b.id);
 const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
-const publicCity=p=>({id:p.id,name:p.name,admin1:p.admin1,latitude:p.latitude,longitude:p.longitude});
+const publicCity=p=>({id:p.id,name:p.name,admin1:p.admin1,latitude:p.latitude,longitude:p.longitude,timezone:p.timezone});
 function SavedCities({title,items,onPick,onRemove,icon,busy}){
 if(!items.length)return null;
 return <View style={{marginTop:15}}><View style={{...row,gap:7}}><Symbol kind={icon} size={20}/>{text(title,{fontSize:15,fontWeight:'bold'})}</View>{items.map(p=><View key={p.id} style={{...box,...row,marginTop:7,padding:8}}><T disabled={busy} style={{flex:1,padding:8}} onPress={()=>onPick(p)} accessibilityRole="button">{text(labelCity(p),{fontSize:13})}</T><T disabled={busy} onPress={()=>onRemove(p)} accessibilityRole="button" accessibilityLabel={'Remover '+p.name+' de '+title} style={{padding:9}}>{text('×',{color:gray,fontSize:21})}</T></View>)}</View>
@@ -57,7 +57,117 @@ function Home({onCity,onPick,favs,recent,removeFav,removeRecent,busy}){return <>
 <View style={{marginTop:15}}>{text('Explore uma cidade',{fontSize:15,fontWeight:'bold'})}{text('Toque para buscar a previsão.',{fontSize:12,color:gray,marginTop:4})}<View style={{flexDirection:'row',flexWrap:'wrap',marginTop:8}}>{['Belém','Fortaleza','São Paulo','Rio de Janeiro'].map(city=>button(city,()=>onCity(city),false,city))}</View></View>
 </>}
 const storageKey='eps.vai-chover.cities.v1';
-export default function App(){let [q,Q]=S(''),[places,P]=S([]),[loc,L]=S(null),[data,D]=S([]),[sel,I]=S(null),[busy,B]=S(false),[err,X]=S(''),[favs,F]=S([]),[recent,H]=S([]),[ready,J]=S(false),[storageError,SE]=S(false);
+
+const agendaKey='eps.vai-chover.agenda.v1';
+const formatDay=s=>s.slice(8,10)+'/'+s.slice(5,7)+'/'+s.slice(0,4);
+const localStamp=(s)=>Date.parse(s+'Z');
+const localText=n=>new Date(n).toISOString().slice(0,16);
+const blankEvent=()=>({id:null,title:'',city:null,query:'',day:'',time:'',duration:'60'});
+const validCity=p=>p&&!p.gps&&p.id!=null&&Number.isFinite(p.latitude)&&Number.isFinite(p.longitude)&&!!p.name;
+const agendaInput={backgroundColor:bg,borderColor:'#40335E',borderWidth:1,borderRadius:10,padding:12,color:'#F5F3FF',fontSize:15,marginTop:6,marginBottom:12};
+function cityNow(zone){
+if(!zone)return null;
+try{const parts=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date());
+const o=Object.fromEntries(parts.map(p=>[p.type,p.value]));
+return o.year+'-'+o.month+'-'+o.day+'T'+o.hour+':'+o.minute;
+}catch(e){return null}
+}
+function eventTimes(d){
+if(!/^\d{2}\/\d{2}\/\d{4}$/.test(d.day)||!/^\d{2}:\d{2}$/.test(d.time))throw Error('Use DD/MM/AAAA e HH:MM.');
+const day=d.day.split('/').reverse().join('-'),start=day+'T'+d.time,ms=localStamp(start),duration=Number(d.duration);
+if(!Number.isFinite(ms)||localText(ms)!==start)throw Error('Data ou horário inválido.');
+if(!/^\d+$/.test(d.duration)||!Number.isInteger(duration)||duration<15||duration>1440)throw Error('Informe uma duração entre 15 e 1440 minutos.');
+return {start,end:localText(ms+duration*60000),duration};
+}
+function eventForecast(ev,f){
+if(!f?.hourly||!f.current?.time)return {status:'missing'};
+const start=localStamp(ev.start),end=localStamp(ev.end),now=localStamp(f.current.time);
+if(end<=now)return {status:'past'};
+const from=Math.max(start,now),h=f.hourly,first=Math.floor(from/3600000)*3600000,last=Math.ceil(end/3600000)*3600000;
+const byEnd=new Map(h.time.map((t,i)=>[t,i])),values=[];
+for(let t=first;t<last;t+=3600000){
+const ix=byEnd.get(localText(t+3600000)),p=ix==null?null:h.precipitation_probability[ix];
+if(typeof p==='number'&&Number.isFinite(p))values.push(p);
+}
+const expected=(last-first)/3600000;
+if(!values.length)return {status:'missing',ongoing:start<now};
+return {status:values.length===expected?'ok':'partial',max:Math.max(...values),covered:values.length,expected,ongoing:start<now};
+}
+async function agendaWeather(city){
+return get('https://api.open-meteo.com/v1/forecast?latitude='+city.latitude+'&longitude='+city.longitude+'&hourly=precipitation_probability&current=temperature_2m&forecast_days=16&timezone=auto');
+}
+function Agenda({active,seed,favs,recent}){
+const [entries,A]=S([]),[loaded,K]=S(false),[storeFail,SF]=S(false),[draft,G]=S(null),[results,U]=S([]),[searching,SS]=S(false),[err,ER]=S(''),[searchErr,ES]=S(''),[saving,SV]=S(false),[remove,RM]=S(null),[forecasts,W]=S({}),[refresh,R]=S(0),[loading,LD]=S(false),[updated,UP]=S('');
+const savingRef=React.useRef(false);
+E(()=>{let live=true;AsyncStorage.getItem(agendaKey).then(raw=>{if(!live)return;const arr=raw?JSON.parse(raw):[];if(!Array.isArray(arr))throw Error('Agenda inválida');A(arr.filter(v=>validCity(v.city)&&typeof v.start==='string'&&typeof v.end==='string'&&typeof v.title==='string'))}).catch(()=>{if(live)SF(true)}).finally(()=>{if(live)K(true)});return()=>{live=false}},[]);
+E(()=>{if(seed){G({...blankEvent(),city:seed.city,query:seed.city.name,day:formatDay(seed.start),time:hour(seed.start)});ER('');U([]);RM(null)}},[seed]);
+const query=draft?.query||'',chosen=draft?.city;
+E(()=>{U([]);ES('');if(!active||!draft||chosen||query.trim().length<2){SS(false);return}
+let live=true;SS(true);const timer=setTimeout(async()=>{try{const r=await get('https://geocoding-api.open-meteo.com/v1/search?count=5&language=pt&countryCode=BR&name='+encodeURIComponent(query.trim()));if(live){U(r.results||[]);if(!r.results?.length)ES('Cidade não encontrada.')}}catch(e){if(live)ES('Não foi possível buscar cidades.')}finally{if(live)SS(false)}},400);
+return()=>{live=false;clearTimeout(timer)}},[active,query,chosen,!!draft]);
+E(()=>{if(!active||!loaded)return;let live=true;const cities=[...new Map(entries.map(e=>[String(e.city.id),e.city])).values()];if(!cities.length){W({});LD(false);UP('');return}
+LD(true);
+(async()=>{const out={};for(let i=0;i<cities.length;i+=4){await Promise.all(cities.slice(i,i+4).map(async city=>{try{out[String(city.id)]=await agendaWeather(city)}catch(e){out[String(city.id)]={failed:true}}}));if(!live)return}if(live){W(out);LD(false);UP(new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}))}})();
+return()=>{live=false}},[active,loaded,entries,refresh]);
+function change(p){G(d=>d?{...d,...p}:d);ER('')}
+function pick(city){if(validCity(city)){change({city:publicCity(city),query:city.name});U([])}}
+function newEvent(){G(blankEvent());ER('');RM(null)}
+function edit(ev){G({id:ev.id,title:ev.title,city:ev.city,query:ev.city.name,day:formatDay(ev.start),time:hour(ev.start),duration:String(ev.duration)});ER('');RM(null)}
+async function persist(next){
+if(savingRef.current||!loaded||storeFail)return false;
+savingRef.current=true;SV(true);ER('');
+try{await AsyncStorage.setItem(agendaKey,JSON.stringify(next));A(next);return true}catch(e){ER('Não foi possível salvar no dispositivo. Tente novamente.');return false}finally{savingRef.current=false;SV(false)}
+}
+async function save(){
+if(!draft||savingRef.current||!loaded||storeFail)return;
+try{
+const title=draft.title.trim();
+if(!title)throw Error('Informe o nome do compromisso.');
+if(!validCity(draft.city))throw Error('Selecione uma cidade na lista.');
+const times=eventTimes(draft);
+const zone=draft.city.timezone||forecasts[String(draft.city.id)]?.timezone;
+const now=cityNow(zone);
+if(now&&times.start<now)throw Error('Escolha um horário que ainda não passou na cidade.');
+const ev={id:draft.id||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,9),title,city:publicCity({...draft.city,timezone:zone}),...times};
+const next=[...entries.filter(x=>x.id!==ev.id),ev];
+if(await persist(next)){G(null);U([])}
+}catch(e){ER(e.message)}
+}
+async function deleteEvent(){if(await persist(entries.filter(x=>x.id!==remove)))RM(null)}
+const shortcuts=[...new Map([...favs,...recent].filter(validCity).map(p=>[String(p.id),p])).values()].slice(0,6);
+const ordered=[...entries].sort((a,b)=>{const ap=localStamp(a.end)<=localStamp(cityNow(a.city.timezone)||'0001-01-01T00:00'),bp=localStamp(b.end)<=localStamp(cityNow(b.city.timezone)||'0001-01-01T00:00');return Number(ap)-Number(bp)||a.start.localeCompare(b.start)});
+return <View>
+<View style={{...row,justifyContent:'space-between',marginTop:17,gap:6}}><View style={{flex:1}}>{text('Meus compromissos',{fontSize:22,fontWeight:'bold'})}{small('Planeje seus horários com a previsão de chuva.')}</View>{loaded&&!storeFail&&button('+ Novo',newEvent,true)}</View>
+{!loaded&&<ActivityIndicator color={purple} style={{margin:20}}/>}
+{storeFail&&<View style={box}>{text('Não foi possível ler a agenda do dispositivo. Reabra o aplicativo antes de criar compromissos.',{color:'#FCD34D',fontSize:13})}</View>}
+{!!err&&<View style={box}>{text(err,{color:'#FCD34D',fontSize:13})}</View>}
+{draft&&<View style={{...box,borderWidth:1,borderColor:'#6651A3'}}>
+{text(draft.id?'Editar compromisso':'Novo compromisso',{fontSize:18,fontWeight:'bold',color:purple})}
+<View style={{marginTop:14}}>{small('NOME DO COMPROMISSO')}<TextInput value={draft.title} editable={!saving} onChangeText={v=>change({title:v})} placeholder="Ex.: Ir à faculdade" placeholderTextColor={gray} maxLength={80} style={agendaInput}/></View>
+{small('CIDADE')}<TextInput value={draft.query} editable={!saving} onChangeText={v=>change({query:v,city:null})} placeholder="Busque uma cidade" placeholderTextColor={gray} style={agendaInput}/>
+{chosen?text('✓ '+labelCity(chosen),{color:cyan,fontSize:12,marginBottom:10}):<>{searching&&<ActivityIndicator color={purple}/>} {!!searchErr&&small(searchErr)}{results.map(p=>button(labelCity(p),()=>pick(p),false,p.id))}{!query.trim()&&shortcuts.length>0&&<View style={{marginBottom:10}}>{small('Cidades recentes e favoritas')}<View style={{flexDirection:'row',flexWrap:'wrap'}}>{shortcuts.map(p=>button(labelCity(p),()=>pick(p),false,p.id))}</View></View>}</>}
+<View style={{...row,gap:10,alignItems:'flex-start'}}><View style={{flex:1}}>{small('DATA')}<TextInput editable={!saving} value={draft.day} onChangeText={v=>{const x=v.replace(/\D/g,'').slice(0,8);change({day:x.replace(/^(\d{2})(\d)/,'$1/$2').replace(/^(\d{2}\/\d{2})(\d)/,'$1/$2')})}} placeholder="DD/MM/AAAA" placeholderTextColor={gray} keyboardType="numeric" style={agendaInput}/></View><View style={{flex:1}}>{small('HORÁRIO LOCAL')}<TextInput editable={!saving} value={draft.time} onChangeText={v=>{const x=v.replace(/\D/g,'').slice(0,4);change({time:x.replace(/^(\d{2})(\d)/,'$1:$2')})}} placeholder="HH:MM" placeholderTextColor={gray} keyboardType="numeric" style={agendaInput}/></View></View>
+{small('DURAÇÃO (MINUTOS)')}<View style={{flexDirection:'row',flexWrap:'wrap',marginTop:5}}>{[30,60,90,120,180,240].map(n=>button(n+' min',()=>change({duration:String(n)}),Number(draft.duration)===n,n))}</View><TextInput editable={!saving} value={draft.duration} onChangeText={v=>change({duration:v.replace(/\D/g,'').slice(0,4)})} keyboardType="numeric" placeholder="Duração personalizada" placeholderTextColor={gray} style={agendaInput}/>
+{small('A previsão é consultada para as horas que coincidem com a atividade. Compromissos distantes podem ainda não ter previsão.')}
+<T onPress={save} disabled={saving||storeFail} accessibilityRole="button" style={{...mid,backgroundColor:'#7656D6',padding:14,borderRadius:10,marginTop:14,opacity:saving?.6:1}}>{saving?<ActivityIndicator color="white"/>:text('Salvar compromisso',{fontWeight:'bold'})}</T>
+{button('Cancelar',()=>{if(!saving){G(null);ER('');U([])}})}
+</View>}
+{loaded&&!entries.length&&!draft&&!storeFail&&<View style={{...box,alignItems:'center',padding:26}}><Symbol kind="calendar" size={48} tint={cyan}/>{text('Sua agenda está vazia',{fontSize:18,fontWeight:'bold',marginTop:12})}{text('Cadastre uma atividade e acompanhe a previsão antes de sair.',{color:gray,fontSize:13,textAlign:'center',marginTop:8})}{button('Criar primeiro compromisso',newEvent,true)}</View>}
+{entries.length>0&&<><View style={{...row,justifyContent:'space-between',marginTop:14}}><View style={{flex:1}}>{small(loading?'Atualizando previsões…':updated?'Consulta às '+updated:'Previsões da agenda')}</View>{!loading&&button('Atualizar',()=>R(v=>v+1))}</View>{ordered.map(ev=>{
+const f=forecasts[String(ev.city.id)],w=f?.failed?{status:'error'}:eventForecast(ev,f),endLabel=ev.end.slice(0,10)===ev.start.slice(0,10)?hour(ev.end):formatDay(ev.end)+' '+hour(ev.end);
+return <View key={ev.id} style={{...box,borderWidth:1,borderColor:'#40335E'}}>
+<View style={{...row,gap:10}}><Symbol kind="calendar" size={26}/><View style={{flex:1}}>{text(ev.title,{fontSize:18,fontWeight:'bold'})}{small(labelCity(ev.city))}</View></View>
+{text(formatDay(ev.start)+' · '+hour(ev.start)+' – '+endLabel,{fontSize:13,marginTop:10})}{small(ev.duration+' min · Horário local')}
+<View style={{backgroundColor:bg,borderRadius:10,padding:12,marginTop:12}}>
+{w.status==='ok'||w.status==='partial'?<>{text(pct(w.max),{fontSize:32,fontWeight:'bold',color:color(w.max)})}{small('Maior probabilidade horária '+(w.ongoing?'no restante':'durante a atividade'))}{w.status==='partial'&&text('Cobertura parcial: '+w.covered+' de '+w.expected+' horas.',{fontSize:11,color:'#FCD34D',marginTop:4})}</>:text(w.status==='past'?'Compromisso encerrado':loading?'Consultando previsão…':w.status==='error'?'Falha na consulta. Atualize para tentar novamente.':'Previsão ainda indisponível para este período.',{color:gray,fontSize:13})}
+</View>
+{remove===ev.id?<View style={{marginTop:8}}>{text('Excluir este compromisso?',{color:'#FCD34D',fontSize:13})}<View style={row}>{button('Confirmar exclusão',deleteEvent)}{button('Cancelar',()=>RM(null))}</View></View>:<View style={{...row,marginTop:7}}>{button('Editar',()=>{if(!saving)edit(ev)})}{button('Excluir',()=>{if(!saving)RM(ev.id)})}</View>}
+</View>})}</>}
+{text('Agenda salva neste dispositivo. Atualizações somente com o aplicativo aberto. Notificações ainda não disponíveis.',{color:gray,fontSize:11,textAlign:'center',marginTop:20,lineHeight:16})}
+</View>
+}
+
+export default function App(){let [q,Q]=S(''),[places,P]=S([]),[loc,L]=S(null),[data,D]=S([]),[sel,I]=S(null),[busy,B]=S(false),[err,X]=S(''),[favs,F]=S([]),[recent,H]=S([]),[ready,J]=S(false),[storageError,SE]=S(false),[tab,Tab]=S('home'),[seed,Seed]=S(null);
 E(()=>{let alive=true;AsyncStorage.getItem(storageKey).then(raw=>{if(!alive)return;const v=raw?JSON.parse(raw):{};F(Array.isArray(v.favs)?v.favs:[]);H(Array.isArray(v.recent)?v.recent:[])}).catch(()=>{if(alive)SE(true)}).finally(()=>{if(alive)J(true)});return()=>{alive=false}},[]);
 E(()=>{if(ready&&!storageError)AsyncStorage.setItem(storageKey,JSON.stringify({favs,recent})).catch(()=>SE(true))},[favs,recent,ready,storageError]);
 function removeFav(p){F(items=>items.filter(x=>!same(x,p)))}
@@ -99,8 +209,8 @@ await choose({id:'gps',name,admin1,latitude:Math.round(latitude*100)/100,longitu
 }catch(e){X(e.message||'Não foi possível acessar sua localização.')}finally{B(false)}
 }
 E(()=>{if(loc||q.trim().length<2)return;let live=true,id=setTimeout(async()=>{try{let g=await get('https://geocoding-api.open-meteo.com/v1/search?count=5&language=pt&countryCode=BR&name='+encodeURIComponent(q.trim()));if(live){P(g.results||[]);X(g.results?.length?'':'Cidade não encontrada')}}catch(e){if(live)X(e.message)}},450);return()=>{live=false;clearTimeout(id)}},[q,loc]);
-async function choose(p){L(p);Q(p.name);P([]);D([]);I(null);X('');B(true);try{let f=await get('https://api.open-meteo.com/v1/forecast?latitude='+p.latitude+'&longitude='+p.longitude+'&hourly=precipitation_probability,precipitation,relative_humidity_2m&current=temperature_2m&forecast_days=16&timezone=auto'),h=f.hourly,r=h.time.slice(1).map((e,i)=>({s:h.time[i],e,p:h.precipitation_probability[i+1],m:h.precipitation[i+1],u:h.relative_humidity_2m[i]})).filter(v=>v.e>f.current.time&&v.p!=null&&v.m!=null);if(!r.length)throw Error('Previsão indisponível');D(r);I(r[0]);if(!p.gps)H(items=>[p,...items.filter(x=>!same(x,p))].slice(0,6))}catch(e){X(e.message)}finally{B(false)}}
+async function choose(p){L(p);Q(p.name);P([]);D([]);I(null);X('');B(true);try{let f=await get('https://api.open-meteo.com/v1/forecast?latitude='+p.latitude+'&longitude='+p.longitude+'&hourly=precipitation_probability,precipitation,relative_humidity_2m&current=temperature_2m&forecast_days=16&timezone=auto'),h=f.hourly,r=h.time.slice(1).map((e,i)=>({s:h.time[i],e,p:h.precipitation_probability[i+1],m:h.precipitation[i+1],u:h.relative_humidity_2m[i]})).filter(v=>v.e>f.current.time&&v.p!=null&&v.m!=null);if(!r.length)throw Error('Previsão indisponível');D(r);I(r[0]);L({...p,timezone:f.timezone||p.timezone});if(!p.gps)H(items=>[p,...items.filter(x=>!same(x,p))].slice(0,6))}catch(e){X(e.message)}finally{B(false)}}
 let days=[...new Set(data.map(v=>v.s.slice(0,10)))],hours=sel?data.filter(v=>v.s.slice(0,10)===sel.s.slice(0,10)):[],i=data.indexOf(sel),near=i<0?[]:data.slice(Math.max(0,i-3),i+4).filter(v=>Math.abs(Date.parse(v.s+'Z')-Date.parse(sel.s+'Z'))<=10800000),best=near.filter(v=>sel&&v.p<sel.p).sort((a,b)=>a.p-b.p||a.m-b.m)[0];
 const favoriteCity=loc?.gps?loc.publicCity:loc,favorited=!!favoriteCity&&favs.some(p=>same(p,favoriteCity));
 function reset(v=''){Q(v);L(null);P([]);D([]);I(null);X('')}
-return <ScrollView style={{flex:1,backgroundColor:bg}} contentContainerStyle={{padding:17,paddingTop:35,paddingBottom:30}} keyboardShouldPersistTaps="handled"><View style={{...row,gap:10}}><View style={{...mid,width:48,height:48,borderRadius:13,backgroundColor:card,borderWidth:1,borderColor:'#40335E'}}><Symbol size={36}/></View><View style={{flex:1}}>{text('Vai Chover?',{fontSize:25,color:purple,fontWeight:'bold'})}{small('Planeje seu dia sem surpresas.')}</View></View><View style={box}>{small('LOCALIZAÇÃO')}<View style={{...row}}><TextInput value={q} editable={!busy} onChangeText={reset} accessibilityLabel="Buscar cidade" placeholder="Busque sua cidade" placeholderTextColor={gray} style={{flex:1,color:'white',fontSize:17,padding:10}}/>{loc&&sel&&ready&&!busy&&<T onPress={()=>toggleFav(loc)} accessibilityRole="button" accessibilityLabel={favorited?'Remover dos favoritos':'Adicionar aos favoritos'} accessibilityState={{selected:favorited}} style={{...mid,width:44,height:44,borderRadius:10,backgroundColor:favorited?'#503775':'transparent'}}>{text(favorited?'★':'☆',{fontSize:28,color:purple})}</T>}</View>{loc&&sel&&ready&&!busy&&text(favorited?'Cidade favorita':loc.gps&&!favoriteCity?'Busque a cidade pelo nome para salvá-la.':'Toque na estrela para favoritar',{fontSize:11,color:gray,paddingHorizontal:10,marginBottom:4})}{places.map(p=>button(p.name+' - '+(p.admin1||'Brasil'),()=>choose(p),false,p.id))}{loc&&!busy&&button('Atualizar · '+(loc.admin1||'Brasil'),()=>choose(loc))}{!loc&&!busy&&<><T accessibilityRole="button" onPress={useLocation} style={{...row,padding:10,gap:8,borderTopWidth:1,borderColor:'#40335E'}}><Symbol kind="pin" size={23} tint={cyan}/>{text('Usar minha localização',{color:cyan,fontWeight:'bold',fontSize:13})}</T>{text('Opcional. No navegador, envia sua posição ao BigDataCloud para identificar a cidade e uma posição aproximada ao Open-Meteo para a previsão. Não salva sua posição no histórico. Favoritos guardam apenas a cidade confirmada.',{fontSize:10,color:gray,lineHeight:15,paddingHorizontal:10})}</>}</View>{busy&&<ActivityIndicator color={purple} style={{margin:20}}/>}{!!err&&text(err,{color:'#FCD34D',marginTop:10})}{!sel&&!busy&&<Home onCity={reset} onPick={choose} favs={favs} recent={recent} removeFav={removeFav} removeRecent={removeRecent} busy={busy}/>} {sel&&<><View style={box}>{small('DATA DO COMPROMISSO')}<ScrollView horizontal>{days.map(d=>button(date(d),()=>I(data.find(v=>v.s.startsWith(d)&&hour(v.s)===hour(sel.s))||data.find(v=>v.s.startsWith(d))),sel.s.startsWith(d)))}</ScrollView>{small('HORÁRIO LOCAL')}<ScrollView horizontal>{hours.map(v=>button(hour(v.s),()=>I(v),v===sel))}</ScrollView></View><Ring p={sel.p}/><View style={mid}>{small(date(sel.s)+'/'+sel.s.slice(0,4)+' · '+hour(sel.s)+' – '+hour(sel.e))}{text((sel.p<30?'Baixa':sel.p<70?'Moderada':'Alta')+' probabilidade de chuva',{color:color(sel.p),fontWeight:'bold',marginTop:7})}</View><View style={{...row,gap:8}}>{[['PRECIPITAÇÃO',sel.m+' mm',purple],['UMIDADE',pct(sel.u),cyan]].map(([l,v,c])=><View key={l} style={{...box,flex:1}}>{small(l)}{text(v,{fontSize:23,color:c,fontWeight:'bold'})}</View>)}</View><View style={box}>{text('Monitoramento por horário',{fontWeight:'bold'})}<View style={{...row,marginTop:12}}>{near.map(v=><T key={v.s} onPress={()=>I(v)} accessibilityRole="button" style={{flex:1,...mid}}>{small(pct(v.p))}<View style={{margin:5}}>{Array.from({length:10},(_,j)=><View key={j} style={{width:18,height:5,margin:1,borderRadius:2,backgroundColor:10-j<=Math.ceil(v.p/10)?v===sel?j<5?purple:blue:'#6651A3':'#302745'}}/>)}</View>{text(hour(v.s),{fontSize:10,color:v===sel?purple:gray})}{small(date(v.s))}</T>)}</View></View><View style={box}>{text('Melhor horário próximo',{color:cyan,fontWeight:'bold'})}{best?button(date(best.s)+' · '+hour(best.s)+' · '+pct(best.p)+' de chance',()=>I(best)):small('Nenhum horário disponível nas três horas anteriores ou seguintes tem menor probabilidade.')}</View>{button('ALTERAR CONSULTA',()=>reset())}</>}{text('Open-Meteo · EPS Labs · v0.5.1',{color:gray,textAlign:'center',fontSize:11,marginTop:23})}{storageError&&text('Armazenamento indisponível. Favoritos e histórico podem não ser mantidos.',{color:'#FCD34D',fontSize:11,textAlign:'center',marginTop:8})}{text('Previsão horária sujeita a mudanças.',{color:gray,textAlign:'center',fontSize:11})}</ScrollView>}
+return <ScrollView style={{flex:1,backgroundColor:bg}} contentContainerStyle={{padding:17,paddingTop:35,paddingBottom:30}} keyboardShouldPersistTaps="handled"><View style={{...row,gap:10}}><View style={{...mid,width:48,height:48,borderRadius:13,backgroundColor:card,borderWidth:1,borderColor:'#40335E'}}><Symbol size={36}/></View><View style={{flex:1}}>{text('Vai Chover?',{fontSize:25,color:purple,fontWeight:'bold'})}{small('Planeje seu dia sem surpresas.')}</View></View><View style={{...row,gap:8,marginTop:16}}>{[['home','Consultar','search'],['agenda','Agenda','calendar']].map(([id,label,icon])=><T key={id} onPress={()=>Tab(id)} accessibilityRole="button" accessibilityState={{selected:tab===id}} style={{...row,...mid,flex:1,gap:7,padding:12,borderRadius:10,borderWidth:1,borderColor:tab===id?purple:'#40335E',backgroundColor:tab===id?'#503775':card}}><Symbol kind={icon} size={20} tint={tab===id?purple:gray}/>{text(label,{fontWeight:'bold',fontSize:14})}</T>)}</View><View style={{display:tab==='home'?'flex':'none'}}><View style={box}>{small('LOCALIZAÇÃO')}<View style={{...row}}><TextInput value={q} editable={!busy} onChangeText={reset} accessibilityLabel="Buscar cidade" placeholder="Busque sua cidade" placeholderTextColor={gray} style={{flex:1,color:'white',fontSize:17,padding:10}}/>{loc&&sel&&ready&&!busy&&<T onPress={()=>toggleFav(loc)} accessibilityRole="button" accessibilityLabel={favorited?'Remover dos favoritos':'Adicionar aos favoritos'} accessibilityState={{selected:favorited}} style={{...mid,width:44,height:44,borderRadius:10,backgroundColor:favorited?'#503775':'transparent'}}>{text(favorited?'★':'☆',{fontSize:28,color:purple})}</T>}</View>{loc&&sel&&ready&&!busy&&text(favorited?'Cidade favorita':loc.gps&&!favoriteCity?'Busque a cidade pelo nome para salvá-la.':'Toque na estrela para favoritar',{fontSize:11,color:gray,paddingHorizontal:10,marginBottom:4})}{places.map(p=>button(p.name+' - '+(p.admin1||'Brasil'),()=>choose(p),false,p.id))}{loc&&!busy&&button('Atualizar · '+(loc.admin1||'Brasil'),()=>choose(loc))}{!loc&&!busy&&<><T accessibilityRole="button" onPress={useLocation} style={{...row,padding:10,gap:8,borderTopWidth:1,borderColor:'#40335E'}}><Symbol kind="pin" size={23} tint={cyan}/>{text('Usar minha localização',{color:cyan,fontWeight:'bold',fontSize:13})}</T>{text('Opcional. No navegador, envia sua posição ao BigDataCloud para identificar a cidade e uma posição aproximada ao Open-Meteo para a previsão. Não salva sua posição no histórico. Favoritos guardam apenas a cidade confirmada.',{fontSize:10,color:gray,lineHeight:15,paddingHorizontal:10})}</>}</View>{busy&&<ActivityIndicator color={purple} style={{margin:20}}/>}{!!err&&text(err,{color:'#FCD34D',marginTop:10})}{!sel&&!busy&&<Home onCity={reset} onPick={choose} favs={favs} recent={recent} removeFav={removeFav} removeRecent={removeRecent} busy={busy}/>} {sel&&<><View style={box}>{small('DATA DO COMPROMISSO')}<ScrollView horizontal>{days.map(d=>button(date(d),()=>I(data.find(v=>v.s.startsWith(d)&&hour(v.s)===hour(sel.s))||data.find(v=>v.s.startsWith(d))),sel.s.startsWith(d)))}</ScrollView>{small('HORÁRIO LOCAL')}<ScrollView horizontal>{hours.map(v=>button(hour(v.s),()=>I(v),v===sel))}</ScrollView></View><Ring p={sel.p}/><View style={mid}>{small(date(sel.s)+'/'+sel.s.slice(0,4)+' · '+hour(sel.s)+' – '+hour(sel.e))}{text((sel.p<30?'Baixa':sel.p<70?'Moderada':'Alta')+' probabilidade de chuva',{color:color(sel.p),fontWeight:'bold',marginTop:7})}</View><View style={{...row,gap:8}}>{[['PRECIPITAÇÃO',sel.m+' mm',purple],['UMIDADE',pct(sel.u),cyan]].map(([l,v,c])=><View key={l} style={{...box,flex:1}}>{small(l)}{text(v,{fontSize:23,color:c,fontWeight:'bold'})}</View>)}</View><View style={box}>{text('Monitoramento por horário',{fontWeight:'bold'})}<View style={{...row,marginTop:12}}>{near.map(v=><T key={v.s} onPress={()=>I(v)} accessibilityRole="button" style={{flex:1,...mid}}>{small(pct(v.p))}<View style={{margin:5}}>{Array.from({length:10},(_,j)=><View key={j} style={{width:18,height:5,margin:1,borderRadius:2,backgroundColor:10-j<=Math.ceil(v.p/10)?v===sel?j<5?purple:blue:'#6651A3':'#302745'}}/>)}</View>{text(hour(v.s),{fontSize:10,color:v===sel?purple:gray})}{small(date(v.s))}</T>)}</View></View><View style={box}>{text('Melhor horário próximo',{color:cyan,fontWeight:'bold'})}{best?button(date(best.s)+' · '+hour(best.s)+' · '+pct(best.p)+' de chance',()=>I(best)):small('Nenhum horário disponível nas três horas anteriores ou seguintes tem menor probabilidade.')}</View>{favoriteCity&&validCity(favoriteCity)&&button('+ SALVAR COMPROMISSO NESTE HORÁRIO',()=>{Seed({city:publicCity(favoriteCity),start:sel.s});Tab('agenda')},true)}{button('ALTERAR CONSULTA',()=>reset())}</>}</View><View style={{display:tab==='agenda'?'flex':'none'}}><Agenda active={tab==='agenda'} seed={seed} favs={favs} recent={recent}/></View>{text('Open-Meteo · EPS Labs · v0.6',{color:gray,textAlign:'center',fontSize:11,marginTop:23})}{storageError&&text('Armazenamento indisponível. Favoritos e histórico podem não ser mantidos.',{color:'#FCD34D',fontSize:11,textAlign:'center',marginTop:8})}{text('Previsão horária sujeita a mudanças.',{color:gray,textAlign:'center',fontSize:11})}</ScrollView>}
