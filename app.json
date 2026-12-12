@@ -25,6 +25,12 @@
           "isAndroidForegroundServiceEnabled": false
         }
       ]
-    ]
+    ],
+    "owner": "epslabs",
+    "extra": {
+      "eas": {
+        "projectId": "8b4f32da-a9a2-414d-a0df-7cdc79c01c10"
+      }
+    }
   }
 }
