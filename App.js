@@ -1,24 +1,63 @@
 import React,{useState as S,useEffect as E} from 'react';
-import {ScrollView,View,Text,TextInput,TouchableOpacity as T,ActivityIndicator,Animated,Platform,AccessibilityInfo,AppState,Switch} from 'react-native';
+import {ScrollView,View,Text,TextInput,TouchableOpacity as T,ActivityIndicator,Animated,Platform,AccessibilityInfo,AppState,Switch,useColorScheme,StatusBar,Linking} from 'react-native';
 import Svg,{Path,Circle,Rect,Line,Defs,LinearGradient,Stop} from 'react-native-svg';
 import * as Location from 'expo-location';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {SafeAreaProvider,SafeAreaView} from 'react-native-safe-area-context';
 const bg='#100D20',card='#201A36',purple='#C084FC',blue='#818CF8',cyan='#22D3EE',gray='#A09AB5';
 const row={flexDirection:'row',alignItems:'center'},mid={alignItems:'center',justifyContent:'center'},box={backgroundColor:card,borderRadius:12,padding:12,marginTop:12};
 const text=(v,s={})=><Text style={{color:'#F5F3FF',...s}}>{v}</Text>,small=v=>text(v,{color:gray,fontSize:11}),pct=p=>p==null?'—':p+'%',hour=s=>s.slice(11,16),date=s=>s.slice(8,10)+'/'+s.slice(5,7),color=p=>p<30?'#6EE7B7':p<70?'#FCD34D':'#FB923C';
 const button=(v,on,a=false,k=v)=><T key={k} onPress={on} accessibilityRole="button" style={{padding:11,margin:3,borderRadius:9,backgroundColor:a?'#503775':card,borderWidth:1,borderColor:a?purple:'#40335E'}}>{text(v,{textAlign:'center'})}</T>;
-async function get(u){let r=await fetch(u);if(!r.ok)throw Error('Falha na consulta');return r.json()}
-function Ring({p}){let [a,A]=S(0);E(()=>{A(0);let n=0,id=setInterval(()=>{A(p*++n/20);if(n===20)clearInterval(id)},30);return()=>clearInterval(id)},[p]);return <View style={{...mid,height:240}}>{[220,190,150].map(w=><View key={w} style={{position:'absolute',width:w,height:w,borderRadius:w/2,borderWidth:1,borderColor:'#40335E'}}/>)}{Array.from({length:60},(_,i)=>{let c='hsl('+(275-i*1.5)+',85%,70%)';return <View key={i} style={{position:'absolute',width:220,height:220,transform:[{rotate:i*6+'deg'}],alignItems:'center'}}><View style={{height:i%5===0?10:5,width:2,backgroundColor:c,opacity:.65}}/><View style={{marginTop:i%5===0?9:14,height:4,width:8,borderRadius:2,backgroundColor:i<a*.6?c:'#302745'}}/></View>})}{text(Math.round(a)+'%',{fontSize:49,fontWeight:'bold'})}{small('CHANCE DE CHUVA')}</View>}
 
-function Symbol({kind='logo',size=36,tint=purple}){
-const paths={logo:'M7 20H5a4 4 0 0 1-.4-8A7 7 0 0 1 18 10a5 5 0 0 1 1 10h-2 M11 17l-3 7 M16 17l-3 7',search:'M10 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16 M16 16l6 6',clock:'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20 M12 6v6l4 2',calendar:'M4 5h16v16H4z M4 10h16 M8 2v6 M16 2v6 M8 15l3 3 5-5',pin:'M12 23s8-9 8-14a8 8 0 0 0-16 0c0 5 8 14 8 14z M12 6a3 3 0 1 0 0 6 3 3 0 0 0 0-6',star:'M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z',history:'M3 4v6h6 M3 10a9 9 0 1 1 1 8 M12 7v6l4 2',bell:'M5 18h16l-2-3V9a7 7 0 0 0-14 0v6l-2 3h2 M10 22h6'};
+const settingsKey='eps.vai-chover.settings.v1';
+const defaults={theme:'dark',clock:'24',unit:'mm',motion:true};
+const darkPalette={bg:'#100D20',card:'#201A36',purple:'#C084FC',blue:'#818CF8',cyan:'#22D3EE',gray:'#A09AB5',fg:'#F5F3FF',border:'#40335E',selected:'#503775',track:'#302745',secondary:'#6651A3',action:'#7656D6',warn:'#FCD34D',low:'#6EE7B7',high:'#FB923C',white:'#FFFFFF'};
+const lightPalette={bg:'#F6F3FF',card:'#FFFFFF',purple:'#6D28D9',blue:'#4338CA',cyan:'#0E7490',gray:'#57516C',fg:'#201A36',border:'#D8CFF0',selected:'#E8DCFF',track:'#E4DDF2',secondary:'#8A75C3',action:'#6844C1',warn:'#925407',low:'#146C48',high:'#B8440B',white:'#FFFFFF'};
+const UI=React.createContext(null);
+function sanitizeSettings(v){return {theme:['dark','light','system'].includes(v?.theme)?v.theme:defaults.theme,clock:v?.clock==='12'?'12':'24',unit:v?.unit==='in'?'in':'mm',motion:v?.motion!==false}}
+function displayHour(stamp,clock){
+const h=stamp.slice(11,16);if(clock!=='12')return h;
+const n=Number(h.slice(0,2));return (n%12||12)+':'+h.slice(3)+' '+(n<12?'AM':'PM');
+}
+function displayRain(mm,unit){
+if(mm==null||!Number.isFinite(Number(mm)))return '—';
+const v=Number(mm);return unit==='in'?(v/25.4).toLocaleString('pt-BR',{maximumFractionDigits:3})+' in':v.toLocaleString('pt-BR',{maximumFractionDigits:2})+' mm';
+}
+function createUI(light,prefs,reduceMotion){
+const p=light?lightPalette:darkPalette;
+const {bg,card,purple,blue,cyan,gray,fg,border,selected,track,secondary,action,warn,low,high,white}=p;
+const text=(v,s={})=><Text style={{color:fg,...s}}>{v}</Text>;
+const small=v=>text(v,{color:gray,fontSize:11});
+const box={backgroundColor:card,borderRadius:14,padding:14,marginTop:12};
+const button=(v,on,a=false,k=v)=><T key={k} onPress={on} accessibilityRole="button" accessibilityState={{selected:a}} style={{minHeight:42,justifyContent:'center',padding:11,margin:3,borderRadius:10,backgroundColor:a?selected:card,borderWidth:1,borderColor:a?purple:border}}>{text(v,{textAlign:'center',fontWeight:a?'600':'400'})}</T>;
+return {...p,light,prefs,motion:prefs.motion&&!reduceMotion,text,small,box,button,color:n=>n<30?low:n<70?warn:high,showHour:s=>displayHour(s,prefs.clock),rain:mm=>displayRain(mm,prefs.unit),agendaInput:{backgroundColor:bg,borderColor:border,borderWidth:1,borderRadius:10,padding:12,color:fg,fontSize:15,marginTop:6,marginBottom:12}};
+}
+const useUI=()=>React.useContext(UI);
+let privacyReset=false,activeWrites=0,cityQueue=Promise.resolve();
+function persistCities(v){
+if(privacyReset)return Promise.resolve();
+const work=cityQueue.catch(()=>{}).then(()=>AsyncStorage.setItem(storageKey,JSON.stringify(v)));
+cityQueue=work;return work;
+}
+
+async function get(u){let r=await fetch(u);if(!r.ok)throw Error('Falha na consulta');return r.json()}
+function Ring({p}){
+const {bg,card,purple,blue,cyan,gray,fg,border,selected,track,secondary,action,warn,low,high,white,text,small,box,button,color,showHour,agendaInput,light,prefs:uiPrefs,motion:uiMotion,rain:showRain}=useUI();
+let [a,A]=S(0);E(()=>{if(!uiMotion){A(p);return}A(0);let n=0,id=setInterval(()=>{A(p*++n/20);if(n===20)clearInterval(id)},30);return()=>clearInterval(id)},[p,uiMotion]);return <View style={{...mid,height:240}}>{[220,190,150].map(w=><View key={w} style={{position:'absolute',width:w,height:w,borderRadius:w/2,borderWidth:1,borderColor:border}}/>)}{Array.from({length:60},(_,i)=>{let c='hsl('+(275-i*1.5)+',85%,70%)';return <View key={i} style={{position:'absolute',width:220,height:220,transform:[{rotate:i*6+'deg'}],alignItems:'center'}}><View style={{height:i%5===0?10:5,width:2,backgroundColor:c,opacity:.65}}/><View style={{marginTop:i%5===0?9:14,height:4,width:8,borderRadius:2,backgroundColor:i<a*.6?c:track}}/></View>})}{text(Math.round(a)+'%',{fontSize:49,fontWeight:'bold'})}{small('CHANCE DE CHUVA')}</View>}
+
+function Symbol({kind='logo',size=36,tint}){
+const {bg,card,purple,blue,cyan,gray,fg,border,selected,track,secondary,action,warn,low,high,white,text,small,box,button,color,showHour,agendaInput,light,prefs:uiPrefs,motion:uiMotion,rain:showRain}=useUI();
+
+tint=tint||purple;
+const paths={logo:'M7 20H5a4 4 0 0 1-.4-8A7 7 0 0 1 18 10a5 5 0 0 1 1 10h-2 M11 17l-3 7 M16 17l-3 7',search:'M10 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16 M16 16l6 6',clock:'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20 M12 6v6l4 2',calendar:'M4 5h16v16H4z M4 10h16 M8 2v6 M16 2v6 M8 15l3 3 5-5',pin:'M12 23s8-9 8-14a8 8 0 0 0-16 0c0 5 8 14 8 14z M12 6a3 3 0 1 0 0 6 3 3 0 0 0 0-6',star:'M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z',history:'M3 4v6h6 M3 10a9 9 0 1 1 1 8 M12 7v6l4 2',bell:'M5 18h16l-2-3V9a7 7 0 0 0-14 0v6l-2 3h2 M10 22h6',home:'M2 12l11-9 11 9 M5 10v13h6v-7h4v7h6V10',settings:'M11 2h4l1 4 4-1 2 3-3 3v4l3 3-2 3-4-1-1 4h-4l-1-4-4 1-2-3 3-3v-4L4 8l2-3 4 1z M13 9a4 4 0 1 0 0 8 4 4 0 0 0 0-8'};
 return <Svg width={size} height={size} viewBox="0 0 26 26"><Defs><LinearGradient id="mark" x1="0%" y1="0%" x2="100%" y2="100%"><Stop offset="0" stopColor={purple}/><Stop offset="1" stopColor={cyan}/></LinearGradient></Defs><Path d={paths[kind]} fill="none" stroke={kind==='logo'?'url(#mark)':tint} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></Svg>
 }
-function CityArt(){
+function CityArt({active}){
+const {motion:allowMotion}=useUI();
 const rain=React.useRef(new Animated.Value(0)).current;
 const [motion,M]=S(false);
 E(()=>{let alive=true;AccessibilityInfo.isReduceMotionEnabled().then(v=>{if(alive)M(!v)}).catch(()=>{});const sub=AccessibilityInfo.addEventListener('reduceMotionChanged',v=>M(!v));return()=>{alive=false;sub.remove()}},[]);
-E(()=>{if(!motion){rain.setValue(0);return}const anim=Animated.loop(Animated.timing(rain,{toValue:1,duration:1700,useNativeDriver:Platform.OS!=='web',easing:t=>t}));anim.start();return()=>{anim.stop();rain.setValue(0)}},[motion,rain]);
+E(()=>{if(!motion||!allowMotion||!active){rain.setValue(0);return}const anim=Animated.loop(Animated.timing(rain,{toValue:1,duration:1700,useNativeDriver:Platform.OS!=='web',easing:t=>t}));anim.start();return()=>{anim.stop();rain.setValue(0)}},[motion,rain,allowMotion,active]);
 const buildings=[[5,32,55],[39,36,86],[79,34,114],[116,28,70],[149,41,139],[194,29,97],[227,34,80],[265,48,53]];
 return <View accessible accessibilityLabel="Ilustração noturna de uma cidade sob a chuva" style={{height:216,overflow:'hidden',borderRadius:17,borderWidth:1,borderColor:'#40335E',backgroundColor:'#151127',marginTop:15}}>
 <Svg width="100%" height="100%" viewBox="0 0 320 216" preserveAspectRatio="xMidYMid slice">
@@ -45,11 +84,15 @@ const same=(a,b)=>a&&b&&String(a.id)===String(b.id);
 const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 const publicCity=p=>({id:p.id,name:p.name,admin1:p.admin1,latitude:p.latitude,longitude:p.longitude,timezone:p.timezone});
 function SavedCities({title,items,onPick,onRemove,icon,busy}){
+const {bg,card,purple,blue,cyan,gray,fg,border,selected,track,secondary,action,warn,low,high,white,text,small,box,button,color,showHour,agendaInput,light,prefs:uiPrefs,motion:uiMotion,rain:showRain}=useUI();
+
 if(!items.length)return null;
 return <View style={{marginTop:15}}><View style={{...row,gap:7}}><Symbol kind={icon} size={20}/>{text(title,{fontSize:15,fontWeight:'bold'})}</View>{items.map(p=><View key={p.id} style={{...box,...row,marginTop:7,padding:8}}><T disabled={busy} style={{flex:1,padding:8}} onPress={()=>onPick(p)} accessibilityRole="button">{text(labelCity(p),{fontSize:13})}</T><T disabled={busy} onPress={()=>onRemove(p)} accessibilityRole="button" accessibilityLabel={'Remover '+p.name+' de '+title} style={{padding:9}}>{text('×',{color:gray,fontSize:21})}</T></View>)}</View>
 }
-function Home({onCity,onPick,favs,recent,removeFav,removeRecent,busy}){return <>
-<CityArt/>
+function Home({onCity,onPick,favs,recent,removeFav,removeRecent,busy,active}){
+const {bg,card,purple,blue,cyan,gray,fg,border,selected,track,secondary,action,warn,low,high,white,text,small,box,button,color,showHour,agendaInput,light,prefs:uiPrefs,motion:uiMotion,rain:showRain}=useUI();
+return <>
+<CityArt active={active}/>
 <View style={{alignItems:'center',paddingVertical:18,paddingHorizontal:4}}>{text('Seus planos, no seu tempo.',{fontSize:20,fontWeight:'bold',textAlign:'center'})}{text('Descubra quando a chuva pode chegar e encontre o melhor horário para sair.',{fontSize:13,color:gray,textAlign:'center',lineHeight:20,marginTop:7})}</View>
 {[['search','Consulte sua cidade','Veja a probabilidade de chuva por hora.',purple],['clock','Compare os horários','Explore a previsão antes e depois do compromisso.',blue],['calendar','Planeje sua saída','Encontre horários próximos com menor chance de chuva.',cyan]].map(([n,t,d,col])=><View key={n} style={{...row,backgroundColor:card,borderRadius:12,padding:12,marginBottom:8,gap:12}}><View style={{...mid,width:42,height:42,borderRadius:10,borderWidth:1,borderColor:col,backgroundColor:bg}}><Symbol kind={n} tint={col} size={25}/></View><View style={{flex:1}}>{text(t,{fontSize:14,fontWeight:'bold'})}{text(d,{color:gray,fontSize:12,lineHeight:17,marginTop:3})}</View></View>)}
 <SavedCities title="Cidades favoritas" items={favs} onPick={onPick} onRemove={removeFav} icon="star" busy={busy}/>
@@ -165,6 +208,7 @@ const next=reminderQueue.catch(()=>{}).then(work);reminderQueue=next;return next
 }
 let alertRun=null;
 function runAlerts(){
+if(privacyReset)return Promise.resolve({items:[],states:{}});
 if(alertRun)return alertRun;
 alertRun=(async()=>{
 const prefs=await readPrefs();
@@ -180,7 +224,7 @@ const cities=[...new Map(candidates.map(e=>[String(e.city.id),e.city])).values()
 const weather={};let failures=0;
 for(let i=0;i<cities.length;i+=4){await Promise.all(cities.slice(i,i+4).map(async city=>{try{weather[String(city.id)]=await agendaWeather(city)}catch(e){failures++}}))}
 const latest=await readPrefs();
-if(!latest.enabled||latest.threshold!==prefs.threshold||latest.lead!==prefs.lead)return old;
+if(privacyReset||!latest.enabled||latest.threshold!==prefs.threshold||latest.lead!==prefs.lead)return old;
 const liveEntries=await readJSON(agendaKey,[]);
 const liveKeys=new Set(liveEntries.map(ev=>eventAlertKey(ev,prefs)));
 const states=Object.fromEntries(Object.entries(old.states||{}).filter(([key])=>liveKeys.has(key)));
@@ -196,6 +240,7 @@ if(N&&latest.native){try{if(await notificationPermission())await N.scheduleNotif
 }
 states[a.key]={high:a.high,p:a.p};
 }
+if(privacyReset)return old;
 const out={items:items.slice(0,80),states,last:new Date().toISOString(),failures,checked:candidates.length};
 await AsyncStorage.setItem(alertLogKey,JSON.stringify(out));return out;
 })().finally(()=>{alertRun=null});
@@ -205,7 +250,7 @@ async function configureBackground(prefs){
 if(!TM||!BG)return false;
 if(!await TM.isAvailableAsync())return false;
 const registered=await TM.isTaskRegisteredAsync(alertTask);
-const allowed=prefs.enabled&&prefs.native&&prefs.background&&await notificationPermission();
+const allowed=!privacyReset&&prefs.enabled&&prefs.native&&prefs.background&&await notificationPermission();
 if(!allowed){if(registered)await BG.unregisterTaskAsync(alertTask);return false}
 if(await BG.getStatusAsync()!==BG.BackgroundTaskStatus.Available)return false;
 if(!registered)await BG.registerTaskAsync(alertTask,{minimumInterval:60});
@@ -215,40 +260,42 @@ if(TM&&BG){
 try{if(!TM.isTaskDefined(alertTask))TM.defineTask(alertTask,async()=>{try{await runAlerts();return BG.BackgroundTaskResult.Success}catch(e){return BG.BackgroundTaskResult.Failed}})}catch(e){}
 }
 function Alerts({active,revision,onUnread}){
+const {bg,card,purple,blue,cyan,gray,fg,border,selected,track,secondary,action,warn,low,high,white,text,small,box,button,color,showHour,agendaInput,light,prefs:uiPrefs,motion:uiMotion,rain:showRain}=useUI();
+
 const [prefs,P]=S(defaultAlerts),[log,L]=S({items:[]}),[ready,R]=S(false),[busy,B]=S(false),[msg,M]=S(''),[bgOk,BGOK]=S(false),[reminders,REM]=S(null),[nativeGranted,NG]=S(false);
 const lock=React.useRef(false),current=React.useRef(defaultAlerts);
 function showLog(v){L(v);onUnread((v.items||[]).filter(x=>!x.read).length)}
 async function check(){
-if(lock.current)return;lock.current=true;B(true);
-try{showLog(await runAlerts());if(current.current.enabled&&current.current.native&&N){try{NG(await notificationPermission());REM(await syncReminders());BGOK(await configureBackground(current.current))}catch(e){M('Não foi possível atualizar os lembretes nativos. Confira as permissões.')}}}catch(e){M('Não foi possível consultar os alertas. Tente novamente.')}finally{lock.current=false;B(false)}
+if(privacyReset||lock.current)return;lock.current=true;activeWrites++;B(true);
+try{showLog(await runAlerts());if(current.current.enabled&&current.current.native&&N){try{NG(await notificationPermission());REM(await syncReminders());BGOK(await configureBackground(current.current))}catch(e){M('Não foi possível atualizar os lembretes nativos. Confira as permissões.')}}}catch(e){M('Não foi possível consultar os alertas. Tente novamente.')}finally{lock.current=false;activeWrites--;B(false)}
 }
 E(()=>{let live=true;(async()=>{try{const p=await readPrefs(),v=await readJSON(alertLogKey,{items:[]});if(!live)return;current.current=p;P(p);showLog(v);R(true)}catch(e){if(live)M('Não foi possível ler as preferências. Reabra o aplicativo.')}})();return()=>{live=false}},[]);
 E(()=>{if(!ready)return;check();const timer=setInterval(()=>{if(AppState.currentState==='active'&&current.current.enabled)check()},15*60000);const sub=AppState.addEventListener('change',state=>{if(state==='active')check()});return()=>{clearInterval(timer);sub.remove()}},[ready,revision]);
 E(()=>{if(ready&&active)check()},[active,ready]);
 async function change(patch){
-if(lock.current)return;lock.current=true;B(true);M('');
+if(privacyReset||lock.current)return;lock.current=true;activeWrites++;B(true);M('');
 let next={...current.current,...patch};
 try{
 if(patch.native===true){if(!N||!await notificationPermission(true)){M('Permissão não concedida. Os alertas internos continuam disponíveis.');return}}
 await AsyncStorage.setItem(alertPrefsKey,JSON.stringify(next));current.current=next;P(next);
 if(N){try{NG(next.native&&await notificationPermission());REM(await syncReminders());const ok=await configureBackground(next);BGOK(ok);if(next.background&&!ok)M('Monitoramento em segundo plano indisponível neste ambiente. Requer uma versão Android própria.')}catch(e){M('Preferências salvas, mas não foi possível configurar todos os recursos nativos.')}}
 if(next.enabled)showLog(await runAlerts());
-}catch(e){M('Não foi possível concluir a alteração. Tente novamente.')}finally{lock.current=false;B(false)}
+}catch(e){M('Não foi possível concluir a alteração. Tente novamente.')}finally{lock.current=false;activeWrites--;B(false)}
 }
 async function markRead(){
-if(lock.current)return;lock.current=true;B(true);
-try{if(alertRun)await alertRun;const v=await readJSON(alertLogKey,{items:[],states:{}});const next={...v,items:(v.items||[]).map(x=>({...x,read:true}))};await AsyncStorage.setItem(alertLogKey,JSON.stringify(next));showLog(next)}catch(e){M('Não foi possível marcar os alertas como lidos.')}finally{lock.current=false;B(false)}
+if(privacyReset||lock.current)return;lock.current=true;activeWrites++;B(true);
+try{if(alertRun)await alertRun;const v=await readJSON(alertLogKey,{items:[],states:{}});const next={...v,items:(v.items||[]).map(x=>({...x,read:true}))};await AsyncStorage.setItem(alertLogKey,JSON.stringify(next));showLog(next)}catch(e){M('Não foi possível marcar os alertas como lidos.')}finally{lock.current=false;activeWrites--;B(false)}
 }
 async function testNotification(){
-if(lock.current||!N)return;lock.current=true;B(true);M('');
+if(privacyReset||lock.current||!N)return;lock.current=true;activeWrites++;B(true);M('');
 try{if(!await notificationPermission(true))throw Error('Permissão não concedida.');
-await N.scheduleNotificationAsync({content:{title:'Vai Chover? · Teste',body:'Este é um aviso de teste, não uma previsão meteorológica.',sound:'default',data:{owner:'eps-vai-chover-test'}},trigger:{type:N.SchedulableTriggerInputTypes.TIME_INTERVAL,seconds:5,repeats:false,...(Platform.OS==='android'?{channelId:alertChannel}:{})}});M('Notificação de teste agendada para daqui a 5 segundos.')}catch(e){M(e.message||'Falha no teste.')}finally{lock.current=false;B(false)}
+await N.scheduleNotificationAsync({content:{title:'Vai Chover? · Teste',body:'Este é um aviso de teste, não uma previsão meteorológica.',sound:'default',data:{owner:'eps-vai-chover-test'}},trigger:{type:N.SchedulableTriggerInputTypes.TIME_INTERVAL,seconds:5,repeats:false,...(Platform.OS==='android'?{channelId:alertChannel}:{})}});M('Notificação de teste agendada para daqui a 5 segundos.')}catch(e){M(e.message||'Falha no teste.')}finally{lock.current=false;activeWrites--;B(false)}
 }
-const toggle=(label,desc,val,on,disabled=false)=><View style={{...row,gap:10,marginTop:12}}><View style={{flex:1}}>{text(label,{fontSize:14,fontWeight:'bold'})}{text(desc,{fontSize:11,color:gray,lineHeight:16,marginTop:3})}</View><Switch value={val} onValueChange={on} disabled={busy||disabled} trackColor={{false:'#40335E',true:'#7656D6'}} thumbColor={val?purple:gray}/></View>;
+const toggle=(label,desc,val,on,disabled=false)=><View style={{...row,gap:10,marginTop:12}}><View style={{flex:1}}>{text(label,{fontSize:14,fontWeight:'bold'})}{text(desc,{fontSize:11,color:gray,lineHeight:16,marginTop:3})}</View><Switch value={val} onValueChange={on} disabled={busy||disabled} trackColor={{false:border,true:action}} thumbColor={val?purple:gray}/></View>;
 return <View>
 <View style={{...row,gap:10,marginTop:18}}><Symbol kind="bell" size={32}/><View style={{flex:1}}>{text('Alertas de chuva',{fontSize:22,fontWeight:'bold'})}{small('Acompanhe a previsão dos seus compromissos.')}</View></View>
 {!ready&&<ActivityIndicator color={purple} style={{margin:16}}/>}
-{!!msg&&<View style={box}>{text(msg,{color:'#FCD34D',fontSize:12,lineHeight:18})}</View>}
+{!!msg&&<View style={box}>{text(msg,{color:warn,fontSize:12,lineHeight:18})}</View>}
 {ready&&<><View style={box}>
 {toggle('Ativar alertas','Verifica compromissos da agenda e avisa quando a previsão alcança o limite escolhido.',prefs.enabled,v=>change({enabled:v}))}
 {text('LIMITE DE PROBABILIDADE HORÁRIA',{color:gray,fontSize:11,marginTop:18})}
@@ -267,14 +314,16 @@ return <View>
 </>}</>}
 </View>
 <View style={{...row,justifyContent:'space-between',marginTop:17,gap:5}}><View style={{flex:1}}>{text('Central de alertas',{fontSize:17,fontWeight:'bold'})}{small(busy?'Verificando…':log.last?'Última verificação: '+new Date(log.last).toLocaleString('pt-BR'):'Nenhuma verificação realizada')}</View>{button('Verificar agora',check,true)}</View>
-{log.failures>0&&text('Algumas consultas ou notificações falharam. Tente atualizar novamente.',{fontSize:12,color:'#FCD34D',marginTop:8})}
-{(log.items||[]).length>0? <>{button('Marcar todos como lidos',markRead)}{log.items.map(item=><View key={item.id} style={{...box,borderWidth:1,borderColor:item.read?'#40335E':purple}}><View style={{...row,gap:9}}><Symbol kind="bell" size={25} tint={color(item.p)}/><View style={{flex:1}}>{text(item.title,{fontSize:15,fontWeight:'bold'})}{small(item.city+' · '+formatDay(item.start)+' às '+hour(item.start))}</View>{text(pct(item.p),{fontSize:25,color:color(item.p),fontWeight:'bold'})}</View>{text('Maior probabilidade horária prevista'+(item.partial?' (cobertura parcial)':'')+'.',{fontSize:12,marginTop:8})}{small('Registrado em '+new Date(item.at).toLocaleString('pt-BR')+(item.read?' · Lido':' · Novo'))}</View>)}</>:<View style={{...box,alignItems:'center',padding:24}}><Symbol kind="bell" size={40} tint={gray}/>{text('Nenhum alerta registrado',{fontSize:16,fontWeight:'bold',marginTop:10})}{text(prefs.enabled?'Cadastre compromissos futuros na agenda. Os avisos aparecem quando a previsão alcançar o limite.':'Ative os alertas para começar a acompanhar os compromissos.',{color:gray,fontSize:12,textAlign:'center',marginTop:8})}</View>}
+{log.failures>0&&text('Algumas consultas ou notificações falharam. Tente atualizar novamente.',{fontSize:12,color:warn,marginTop:8})}
+{(log.items||[]).length>0? <>{button('Marcar todos como lidos',markRead)}{log.items.map(item=><View key={item.id} style={{...box,borderWidth:1,borderColor:item.read?border:purple}}><View style={{...row,gap:9}}><Symbol kind="bell" size={25} tint={color(item.p)}/><View style={{flex:1}}>{text(item.title,{fontSize:15,fontWeight:'bold'})}{small(item.city+' · '+formatDay(item.start)+' às '+showHour(item.start))}</View>{text(pct(item.p),{fontSize:25,color:color(item.p),fontWeight:'bold'})}</View>{text('Maior probabilidade horária prevista'+(item.partial?' (cobertura parcial)':'')+'.',{fontSize:12,marginTop:8})}{small('Registrado em '+new Date(item.at).toLocaleString('pt-BR')+(item.read?' · Lido':' · Novo'))}</View>)}</>:<View style={{...box,alignItems:'center',padding:24}}><Symbol kind="bell" size={40} tint={gray}/>{text('Nenhum alerta registrado',{fontSize:16,fontWeight:'bold',marginTop:10})}{text(prefs.enabled?'Cadastre compromissos futuros na agenda. Os avisos aparecem quando a previsão alcançar o limite.':'Ative os alertas para começar a acompanhar os compromissos.',{color:gray,fontSize:12,textAlign:'center',marginTop:8})}</View>}
 {text('Dados da previsão: Open-Meteo. A central guarda até 80 avisos no dispositivo. Não há garantia de aviso em tempo real.',{color:gray,fontSize:11,textAlign:'center',lineHeight:16,marginTop:16})}
 </>}
 </View>
 }
 
 function Agenda({active,seed,favs,recent,onChanged}){
+const {bg,card,purple,blue,cyan,gray,fg,border,selected,track,secondary,action,warn,low,high,white,text,small,box,button,color,showHour,agendaInput,light,prefs:uiPrefs,motion:uiMotion,rain:showRain}=useUI();
+
 const [entries,A]=S([]),[loaded,K]=S(false),[storeFail,SF]=S(false),[draft,G]=S(null),[results,U]=S([]),[searching,SS]=S(false),[err,ER]=S(''),[searchErr,ES]=S(''),[saving,SV]=S(false),[remove,RM]=S(null),[forecasts,W]=S({}),[refresh,R]=S(0),[loading,LD]=S(false),[updated,UP]=S('');
 const savingRef=React.useRef(false);
 E(()=>{let live=true;AsyncStorage.getItem(agendaKey).then(raw=>{if(!live)return;const arr=raw?JSON.parse(raw):[];if(!Array.isArray(arr))throw Error('Agenda inválida');A(arr.filter(v=>validCity(v.city)&&typeof v.start==='string'&&typeof v.end==='string'&&typeof v.title==='string'))}).catch(()=>{if(live)SF(true)}).finally(()=>{if(live)K(true)});return()=>{live=false}},[]);
@@ -292,9 +341,9 @@ function pick(city){if(validCity(city)){change({city:publicCity(city),query:city
 function newEvent(){G(blankEvent());ER('');RM(null)}
 function edit(ev){G({id:ev.id,title:ev.title,city:ev.city,query:ev.city.name,day:formatDay(ev.start),time:hour(ev.start),duration:String(ev.duration)});ER('');RM(null)}
 async function persist(next){
-if(savingRef.current||!loaded||storeFail)return false;
-savingRef.current=true;SV(true);ER('');
-try{await AsyncStorage.setItem(agendaKey,JSON.stringify(next));A(next);onChanged();return true}catch(e){ER('Não foi possível salvar no dispositivo. Tente novamente.');return false}finally{savingRef.current=false;SV(false)}
+if(privacyReset||savingRef.current||!loaded||storeFail)return false;
+savingRef.current=true;activeWrites++;SV(true);ER('');
+try{await AsyncStorage.setItem(agendaKey,JSON.stringify(next));A(next);onChanged();return true}catch(e){ER('Não foi possível salvar no dispositivo. Tente novamente.');return false}finally{savingRef.current=false;activeWrites--;SV(false)}
 }
 async function save(){
 if(!draft||savingRef.current||!loaded||storeFail)return;
@@ -317,37 +366,125 @@ const ordered=[...entries].sort((a,b)=>{const ap=localStamp(a.end)<=localStamp(c
 return <View>
 <View style={{...row,justifyContent:'space-between',marginTop:17,gap:6}}><View style={{flex:1}}>{text('Meus compromissos',{fontSize:22,fontWeight:'bold'})}{small('Planeje seus horários com a previsão de chuva.')}</View>{loaded&&!storeFail&&button('+ Novo',newEvent,true)}</View>
 {!loaded&&<ActivityIndicator color={purple} style={{margin:20}}/>}
-{storeFail&&<View style={box}>{text('Não foi possível ler a agenda do dispositivo. Reabra o aplicativo antes de criar compromissos.',{color:'#FCD34D',fontSize:13})}</View>}
-{!!err&&<View style={box}>{text(err,{color:'#FCD34D',fontSize:13})}</View>}
-{draft&&<View style={{...box,borderWidth:1,borderColor:'#6651A3'}}>
+{storeFail&&<View style={box}>{text('Não foi possível ler a agenda do dispositivo. Reabra o aplicativo antes de criar compromissos.',{color:warn,fontSize:13})}</View>}
+{!!err&&<View style={box}>{text(err,{color:warn,fontSize:13})}</View>}
+{draft&&<View style={{...box,borderWidth:1,borderColor:secondary}}>
 {text(draft.id?'Editar compromisso':'Novo compromisso',{fontSize:18,fontWeight:'bold',color:purple})}
 <View style={{marginTop:14}}>{small('NOME DO COMPROMISSO')}<TextInput value={draft.title} editable={!saving} onChangeText={v=>change({title:v})} placeholder="Ex.: Ir à faculdade" placeholderTextColor={gray} maxLength={80} style={agendaInput}/></View>
 {small('CIDADE')}<TextInput value={draft.query} editable={!saving} onChangeText={v=>change({query:v,city:null})} placeholder="Busque uma cidade" placeholderTextColor={gray} style={agendaInput}/>
 {chosen?text('✓ '+labelCity(chosen),{color:cyan,fontSize:12,marginBottom:10}):<>{searching&&<ActivityIndicator color={purple}/>} {!!searchErr&&small(searchErr)}{results.map(p=>button(labelCity(p),()=>pick(p),false,p.id))}{!query.trim()&&shortcuts.length>0&&<View style={{marginBottom:10}}>{small('Cidades recentes e favoritas')}<View style={{flexDirection:'row',flexWrap:'wrap'}}>{shortcuts.map(p=>button(labelCity(p),()=>pick(p),false,p.id))}</View></View>}</>}
-<View style={{...row,gap:10,alignItems:'flex-start'}}><View style={{flex:1}}>{small('DATA')}<TextInput editable={!saving} value={draft.day} onChangeText={v=>{const x=v.replace(/\D/g,'').slice(0,8);change({day:x.replace(/^(\d{2})(\d)/,'$1/$2').replace(/^(\d{2}\/\d{2})(\d)/,'$1/$2')})}} placeholder="DD/MM/AAAA" placeholderTextColor={gray} keyboardType="numeric" style={agendaInput}/></View><View style={{flex:1}}>{small('HORÁRIO LOCAL')}<TextInput editable={!saving} value={draft.time} onChangeText={v=>{const x=v.replace(/\D/g,'').slice(0,4);change({time:x.replace(/^(\d{2})(\d)/,'$1:$2')})}} placeholder="HH:MM" placeholderTextColor={gray} keyboardType="numeric" style={agendaInput}/></View></View>
+<View style={{...row,gap:10,alignItems:'flex-start'}}><View style={{flex:1}}>{small('DATA')}<TextInput editable={!saving} value={draft.day} onChangeText={v=>{const x=v.replace(/\D/g,'').slice(0,8);change({day:x.replace(/^(\d{2})(\d)/,'$1/$2').replace(/^(\d{2}\/\d{2})(\d)/,'$1/$2')})}} placeholder="DD/MM/AAAA" placeholderTextColor={gray} keyboardType="numeric" style={agendaInput}/></View><View style={{flex:1}}>{small('HORÁRIO LOCAL (24H)')}<TextInput editable={!saving} value={draft.time} onChangeText={v=>{const x=v.replace(/\D/g,'').slice(0,4);change({time:x.replace(/^(\d{2})(\d)/,'$1:$2')})}} placeholder="HH:MM" placeholderTextColor={gray} keyboardType="numeric" style={agendaInput}/></View></View>
 {small('DURAÇÃO (MINUTOS)')}<View style={{flexDirection:'row',flexWrap:'wrap',marginTop:5}}>{[30,60,90,120,180,240].map(n=>button(n+' min',()=>change({duration:String(n)}),Number(draft.duration)===n,n))}</View><TextInput editable={!saving} value={draft.duration} onChangeText={v=>change({duration:v.replace(/\D/g,'').slice(0,4)})} keyboardType="numeric" placeholder="Duração personalizada" placeholderTextColor={gray} style={agendaInput}/>
 {small('A previsão é consultada para as horas que coincidem com a atividade. Compromissos distantes podem ainda não ter previsão.')}
-<T onPress={save} disabled={saving||storeFail} accessibilityRole="button" style={{...mid,backgroundColor:'#7656D6',padding:14,borderRadius:10,marginTop:14,opacity:saving?.6:1}}>{saving?<ActivityIndicator color="white"/>:text('Salvar compromisso',{fontWeight:'bold'})}</T>
+<T onPress={save} disabled={saving||storeFail} accessibilityRole="button" style={{...mid,backgroundColor:action,padding:14,borderRadius:10,marginTop:14,opacity:saving?.6:1}}>{saving?<ActivityIndicator color={white}/>:text('Salvar compromisso',{fontWeight:'bold',color:white})}</T>
 {button('Cancelar',()=>{if(!saving){G(null);ER('');U([])}})}
 </View>}
 {loaded&&!entries.length&&!draft&&!storeFail&&<View style={{...box,alignItems:'center',padding:26}}><Symbol kind="calendar" size={48} tint={cyan}/>{text('Sua agenda está vazia',{fontSize:18,fontWeight:'bold',marginTop:12})}{text('Cadastre uma atividade e acompanhe a previsão antes de sair.',{color:gray,fontSize:13,textAlign:'center',marginTop:8})}{button('Criar primeiro compromisso',newEvent,true)}</View>}
 {entries.length>0&&<><View style={{...row,justifyContent:'space-between',marginTop:14}}><View style={{flex:1}}>{small(loading?'Atualizando previsões…':updated?'Consulta às '+updated:'Previsões da agenda')}</View>{!loading&&button('Atualizar',()=>R(v=>v+1))}</View>{ordered.map(ev=>{
-const f=forecasts[String(ev.city.id)],w=f?.failed?{status:'error'}:eventForecast(ev,f),endLabel=ev.end.slice(0,10)===ev.start.slice(0,10)?hour(ev.end):formatDay(ev.end)+' '+hour(ev.end);
-return <View key={ev.id} style={{...box,borderWidth:1,borderColor:'#40335E'}}>
+const f=forecasts[String(ev.city.id)],w=f?.failed?{status:'error'}:eventForecast(ev,f),endLabel=ev.end.slice(0,10)===ev.start.slice(0,10)?showHour(ev.end):formatDay(ev.end)+' '+showHour(ev.end);
+return <View key={ev.id} style={{...box,borderWidth:1,borderColor:border}}>
 <View style={{...row,gap:10}}><Symbol kind="calendar" size={26}/><View style={{flex:1}}>{text(ev.title,{fontSize:18,fontWeight:'bold'})}{small(labelCity(ev.city))}</View></View>
-{text(formatDay(ev.start)+' · '+hour(ev.start)+' – '+endLabel,{fontSize:13,marginTop:10})}{small(ev.duration+' min · Horário local')}
+{text(formatDay(ev.start)+' · '+showHour(ev.start)+' – '+endLabel,{fontSize:13,marginTop:10})}{small(ev.duration+' min · Horário local')}
 <View style={{backgroundColor:bg,borderRadius:10,padding:12,marginTop:12}}>
-{w.status==='ok'||w.status==='partial'?<>{text(pct(w.max),{fontSize:32,fontWeight:'bold',color:color(w.max)})}{small('Maior probabilidade horária '+(w.ongoing?'no restante':'durante a atividade'))}{w.status==='partial'&&text('Cobertura parcial: '+w.covered+' de '+w.expected+' horas.',{fontSize:11,color:'#FCD34D',marginTop:4})}</>:text(w.status==='past'?'Compromisso encerrado':loading?'Consultando previsão…':w.status==='error'?'Falha na consulta. Atualize para tentar novamente.':'Previsão ainda indisponível para este período.',{color:gray,fontSize:13})}
+{w.status==='ok'||w.status==='partial'?<>{text(pct(w.max),{fontSize:32,fontWeight:'bold',color:color(w.max)})}{small('Maior probabilidade horária '+(w.ongoing?'no restante':'durante a atividade'))}{w.status==='partial'&&text('Cobertura parcial: '+w.covered+' de '+w.expected+' horas.',{fontSize:11,color:warn,marginTop:4})}</>:text(w.status==='past'?'Compromisso encerrado':loading?'Consultando previsão…':w.status==='error'?'Falha na consulta. Atualize para tentar novamente.':'Previsão ainda indisponível para este período.',{color:gray,fontSize:13})}
 </View>
-{remove===ev.id?<View style={{marginTop:8}}>{text('Excluir este compromisso?',{color:'#FCD34D',fontSize:13})}<View style={row}>{button('Confirmar exclusão',deleteEvent)}{button('Cancelar',()=>RM(null))}</View></View>:<View style={{...row,marginTop:7}}>{button('Editar',()=>{if(!saving)edit(ev)})}{button('Excluir',()=>{if(!saving)RM(ev.id)})}</View>}
+{remove===ev.id?<View style={{marginTop:8}}>{text('Excluir este compromisso?',{color:warn,fontSize:13})}<View style={row}>{button('Confirmar exclusão',deleteEvent)}{button('Cancelar',()=>RM(null))}</View></View>:<View style={{...row,marginTop:7}}>{button('Editar',()=>{if(!saving)edit(ev)})}{button('Excluir',()=>{if(!saving)RM(ev.id)})}</View>}
 </View>})}</>}
 {text('Agenda salva neste dispositivo. Configure os avisos na aba Alertas.',{color:gray,fontSize:11,textAlign:'center',marginTop:20,lineHeight:16})}
 </View>
 }
 
-export default function App(){let [q,Q]=S(''),[places,P]=S([]),[loc,L]=S(null),[data,D]=S([]),[sel,I]=S(null),[busy,B]=S(false),[err,X]=S(''),[favs,F]=S([]),[recent,H]=S([]),[ready,J]=S(false),[storageError,SE]=S(false),[tab,Tab]=S('home'),[seed,Seed]=S(null),[revision,Rev]=S(0),[unread,Unread]=S(0);
+
+function Settings({onChange,onWipe,onClear,favs,recent,working,notice}){
+const {bg,card,purple,cyan,gray,fg,border,selected,action,warn,white,text,small,box,button,prefs,showHour,rain}=useUI();
+const [confirm,C]=S('');
+const sections=[{label:'Tema do aplicativo',description:'Aurora Storm em três modos.',key:'theme',options:[['dark','Escuro'],['light','Claro'],['system','Automático']]},{label:'Formato de horário',description:'Apresentação da previsão e da agenda. O cadastro usa 24 horas.',key:'clock',options:[['24','24 horas'],['12','12 horas']]},{label:'Unidade de precipitação',description:'O valor da previsão é convertido apenas para exibição.',key:'unit',options:[['mm','Milímetros'],['in','Polegadas']]}];
+async function confirmClear(){
+if(working)return;
+const ok=confirm==='all'?await onWipe():await onClear(confirm);
+if(ok)C('');
+}
+return <View>
+<View style={{...row,gap:10,marginTop:18}}><Symbol kind="settings" size={32}/><View style={{flex:1}}>{text('Configurações',{fontSize:22,fontWeight:'bold'})}{small('Personalize o Vai Chover?')}</View></View>
+{notice?<View style={box}>{text(notice,{fontSize:13,color:cyan,lineHeight:19})}</View>:null}
+<View style={box}>{text('Aparência e preferências',{fontSize:17,fontWeight:'bold'})}
+{sections.map(s=><View key={s.key} style={{marginTop:16}}>{text(s.label,{fontSize:14,fontWeight:'bold'})}{small(s.description)}<View style={{flexDirection:'row',flexWrap:'wrap',marginTop:5}}>{s.options.map(([value,label])=>button(label,()=>{if(!working)onChange({[s.key]:value})},prefs[s.key]===value,value))}</View></View>)}
+<View style={{...row,marginTop:18,gap:8}}><View style={{flex:1}}>{text('Animações',{fontSize:14,fontWeight:'bold'})}{small('Chuva ilustrada e indicador animado. Respeita a redução de movimento do sistema.')}</View><Switch value={prefs.motion} onValueChange={v=>onChange({motion:v})} disabled={working} trackColor={{false:border,true:action}} thumbColor={prefs.motion?purple:gray}/></View>
+<View style={{backgroundColor:bg,borderRadius:10,padding:12,marginTop:16}}>{small('Exemplo de exibição')}{text(showHour('2026-12-12T15:00')+' · '+rain(2.54),{fontWeight:'bold',color:purple,fontSize:16,marginTop:4})}</View>
+</View>
+<View style={box}>{text('Privacidade e dados',{fontSize:17,fontWeight:'bold'})}
+{text('Favoritos, pesquisas, compromissos e preferências ficam armazenados neste dispositivo. A previsão usa a cidade consultada; a localização só é solicitada quando você usa o botão correspondente.',{fontSize:12,color:gray,lineHeight:19,marginTop:8})}
+{button('Limpar pesquisas recentes ('+recent.length+')',()=>C('recent'))}
+{button('Limpar cidades favoritas ('+favs.length+')',()=>C('favs'))}
+<T disabled={working} onPress={()=>C('all')} accessibilityRole="button" style={{borderWidth:1,borderColor:warn,borderRadius:10,padding:12,margin:3}}>{text('Apagar todos os dados locais',{color:warn,fontWeight:'bold',textAlign:'center'})}</T>
+{confirm!==''&&<View style={{backgroundColor:bg,borderRadius:10,padding:12,marginTop:10,borderWidth:1,borderColor:warn}}>{text('Confirmar exclusão?',{color:warn,fontWeight:'bold'})}{text(confirm==='all'?'Isso apagará favoritos, pesquisas, compromissos, alertas e preferências locais e tentará cancelar os lembretes do aplicativo. Não pode ser desfeito.':confirm==='recent'?'Isso apagará o histórico de cidades consultadas. Seus favoritos e compromissos serão preservados.':'Isso apagará os favoritos. Seu histórico e compromissos serão preservados.',{fontSize:12,lineHeight:18,marginTop:6})}<View style={{...row,flexWrap:'wrap'}}>{button(working?'Aguarde…':'Confirmar exclusão',confirmClear)}{button('Cancelar',()=>{if(!working)C('')})}</View></View>}
+{text('As permissões do sistema devem ser gerenciadas nas configurações do dispositivo. A exclusão local não apaga dados já enviados a serviços externos.',{fontSize:11,color:gray,lineHeight:17,marginTop:12})}
+{Platform.OS!=='web'&&button('Abrir permissões do dispositivo',()=>Linking.openSettings().catch(()=>{}))}
+</View>
+<View style={box}><View style={{...row,gap:12}}><View style={{...mid,width:50,height:50,borderRadius:13,backgroundColor:bg,borderWidth:1,borderColor:border}}><Symbol size={38}/></View><View style={{flex:1}}>{text('Vai Chover?',{fontSize:18,fontWeight:'bold',color:purple})}{small('EPS Labs · Aurora Storm · Versão 0.8')}</View></View>
+{text('Planeje compromissos com previsões horárias de precipitação. As probabilidades podem mudar e não substituem alertas oficiais.',{fontSize:12,color:gray,lineHeight:19,marginTop:12})}
+{button('Dados meteorológicos · Open-Meteo',()=>Linking.openURL('https://open-meteo.com/').catch(()=>{}))}
+{button('Geocodificação Web · BigDataCloud',()=>Linking.openURL('https://www.bigdatacloud.com/').catch(()=>{}))}
+{small('Protótipo em desenvolvimento. Licenciamento comercial e política de privacidade de publicação ainda serão definidos.')}
+</View></View>
+}
+function BottomNav({tab,onChange,unread}){
+const {card,purple,gray,border,selected,text}=useUI();
+return <View style={{backgroundColor:card,borderTopWidth:1,borderColor:border,paddingHorizontal:8,paddingTop:7,paddingBottom:5,...row}}>
+{[['home','Início','home'],['agenda','Agenda','calendar'],['alerts','Alertas','bell'],['settings','Ajustes','settings']].map(([id,label,icon])=><T key={id} accessibilityRole="button" accessibilityState={{selected:tab===id}} accessibilityLabel={label+(id==='alerts'&&unread?', '+unread+' não lidos':'')} onPress={()=>onChange(id)} style={{flex:1,minHeight:52,alignItems:'center',justifyContent:'center',gap:3}}>
+<View style={{...mid,width:53,height:31,borderRadius:15,backgroundColor:tab===id?selected:'transparent'}}><Symbol kind={icon} size={23} tint={tab===id?purple:gray}/>{id==='alerts'&&unread>0&&<View style={{position:'absolute',top:-3,right:0,minWidth:18,height:18,paddingHorizontal:3,borderRadius:10,backgroundColor:purple,...mid}}><Text style={{color:card,fontSize:9,fontWeight:'bold'}}>{Math.min(unread,99)}</Text></View>}</View>
+{text(label,{fontSize:11,fontWeight:tab===id?'bold':'400',color:tab===id?purple:gray})}
+</T>)}</View>
+}
+async function eraseLocalData(){
+await AsyncStorage.setItem(alertPrefsKey,JSON.stringify(defaultAlerts));
+if(alertRun)await alertRun.catch(()=>{});
+await cityQueue.catch(()=>{});await reminderQueue.catch(()=>{});
+if(TM&&BG&&await TM.isTaskRegisteredAsync(alertTask))await BG.unregisterTaskAsync(alertTask);
+if(N){const all=await N.getAllScheduledNotificationsAsync();for(const n of all){if(String(n.content?.data?.owner||'').startsWith('eps-vai-chover-'))await N.cancelScheduledNotificationAsync(n.identifier)}
+if(N.getPresentedNotificationsAsync&&N.dismissNotificationAsync){const shown=await N.getPresentedNotificationsAsync();for(const n of shown){if(String(n.request?.content?.data?.owner||'').startsWith('eps-vai-chover-'))await N.dismissNotificationAsync(n.request.identifier)}}
+}
+await AsyncStorage.multiRemove([storageKey,agendaKey,alertPrefsKey,alertLogKey,settingsKey]);
+}
+export default function App(){
+const system=useColorScheme();
+const [prefs,P]=S(defaults),[loaded,L]=S(false),[working,W]=S(false),[notice,M]=S(''),[epoch,EP]=S(0),[reduce,R]=S(false);
+const preferenceQueue=React.useRef(Promise.resolve());
+const busyRef=React.useRef(false),current=React.useRef(defaults);
+E(()=>{let live=true;readJSON(settingsKey,defaults).then(v=>{if(live){const p=sanitizeSettings(v);current.current=p;P(p)}}).catch(()=>{if(live)M('Não foi possível ler as preferências. Usando os padrões.')}).finally(()=>{if(live)L(true)});return()=>{live=false}},[]);
+E(()=>{let live=true;AccessibilityInfo.isReduceMotionEnabled().then(v=>{if(live)R(v)}).catch(()=>{});const sub=AccessibilityInfo.addEventListener('reduceMotionChanged',R);return()=>{live=false;sub.remove()}},[]);
+const light=prefs.theme==='light'||(prefs.theme==='system'&&system==='light');
+const ui=React.useMemo(()=>createUI(light,prefs,reduce),[light,prefs,reduce]);
+async function change(patch){
+if(busyRef.current)return;
+const next=sanitizeSettings({...current.current,...patch});current.current=next;P(next);M('');
+preferenceQueue.current=preferenceQueue.current.catch(()=>{}).then(()=>AsyncStorage.setItem(settingsKey,JSON.stringify(next)));
+try{await preferenceQueue.current}catch(e){M('Preferência aplicada nesta sessão, mas não foi possível salvá-la.')}
+}
+async function wipe(){
+if(busyRef.current)return false;
+if(activeWrites>0){M('Há uma atualização em andamento. Tente excluir novamente quando ela terminar.');return false}
+busyRef.current=true;privacyReset=true;W(true);M('');
+try{
+await preferenceQueue.current.catch(()=>{});
+await eraseLocalData();
+current.current=defaults;P(defaults);EP(v=>v+1);M('Dados locais apagados. As preferências foram restauradas.');return true
+}catch(e){M('Não foi possível concluir toda a exclusão. Os alertas podem ter sido desativados; tente novamente.');EP(v=>v+1);return false}
+finally{privacyReset=false;busyRef.current=false;W(false)}
+}
+return <SafeAreaProvider><UI.Provider value={ui}><SafeAreaView edges={['top','bottom','left','right']} style={{flex:1,backgroundColor:ui.bg}}><StatusBar barStyle={light?'dark-content':'light-content'} backgroundColor={ui.bg}/>
+{!loaded||working?<View style={{flex:1,...mid}}><ActivityIndicator color={ui.purple}/>{ui.text(working?'Apagando dados locais…':'Carregando…',{marginTop:10})}</View>:<Main key={epoch} onChangeSettings={change} onWipe={wipe} working={working} notice={notice} initialTab={epoch?'settings':'home'}/>}
+</SafeAreaView></UI.Provider></SafeAreaProvider>
+}
+
+function Main({onChangeSettings,onWipe,working,notice,initialTab}){
+const {bg,card,purple,blue,cyan,gray,fg,border,selected,track,secondary,action,warn,low,high,white,text,small,box,button,color,showHour,agendaInput,light,prefs:uiPrefs,motion:uiMotion,rain:showRain}=useUI();
+let [q,Q]=S(''),[places,P]=S([]),[loc,L]=S(null),[data,D]=S([]),[sel,I]=S(null),[busy,B]=S(false),[err,X]=S(''),[favs,F]=S([]),[recent,H]=S([]),[ready,J]=S(false),[storageError,SE]=S(false),[tab,Tab]=S(initialTab),[seed,Seed]=S(null),[revision,Rev]=S(0),[unread,Unread]=S(0),[privacyNotice,PN]=S(''),[clearing,CL]=S(false);
+const scroll=React.useRef(null),clearLock=React.useRef(false);
+function goTab(id){Tab(id);scroll.current?.scrollTo({y:0,animated:false})}
+async function clearCities(kind){if(clearLock.current||busy||!ready||storageError)return false;clearLock.current=true;CL(true);PN('');try{const next={favs:kind==='favs'?[]:favs,recent:kind==='recent'?[]:recent};await persistCities(next);F(next.favs);H(next.recent);PN(kind==='favs'?'Favoritos apagados.':'Histórico de pesquisas apagado.');return true}catch(e){PN('Não foi possível excluir os dados. Tente novamente.');return false}finally{clearLock.current=false;CL(false)}}
 E(()=>{let alive=true;AsyncStorage.getItem(storageKey).then(raw=>{if(!alive)return;const v=raw?JSON.parse(raw):{};F(Array.isArray(v.favs)?v.favs:[]);H(Array.isArray(v.recent)?v.recent:[])}).catch(()=>{if(alive)SE(true)}).finally(()=>{if(alive)J(true)});return()=>{alive=false}},[]);
-E(()=>{if(ready&&!storageError)AsyncStorage.setItem(storageKey,JSON.stringify({favs,recent})).catch(()=>SE(true))},[favs,recent,ready,storageError]);
+E(()=>{if(ready&&!storageError&&!privacyReset)persistCities({favs,recent}).catch(()=>SE(true))},[favs,recent,ready,storageError]);
 function removeFav(p){F(items=>items.filter(x=>!same(x,p)))}
 function removeRecent(p){H(items=>items.filter(x=>!same(x,p)))}
 async function toggleFav(p){
@@ -391,4 +528,4 @@ async function choose(p){L(p);Q(p.name);P([]);D([]);I(null);X('');B(true);try{le
 let days=[...new Set(data.map(v=>v.s.slice(0,10)))],hours=sel?data.filter(v=>v.s.slice(0,10)===sel.s.slice(0,10)):[],i=data.indexOf(sel),near=i<0?[]:data.slice(Math.max(0,i-3),i+4).filter(v=>Math.abs(Date.parse(v.s+'Z')-Date.parse(sel.s+'Z'))<=10800000),best=near.filter(v=>sel&&v.p<sel.p).sort((a,b)=>a.p-b.p||a.m-b.m)[0];
 const favoriteCity=loc?.gps?loc.publicCity:loc,favorited=!!favoriteCity&&favs.some(p=>same(p,favoriteCity));
 function reset(v=''){Q(v);L(null);P([]);D([]);I(null);X('')}
-return <ScrollView style={{flex:1,backgroundColor:bg}} contentContainerStyle={{padding:17,paddingTop:35,paddingBottom:30}} keyboardShouldPersistTaps="handled"><View style={{...row,gap:10}}><View style={{...mid,width:48,height:48,borderRadius:13,backgroundColor:card,borderWidth:1,borderColor:'#40335E'}}><Symbol size={36}/></View><View style={{flex:1}}>{text('Vai Chover?',{fontSize:25,color:purple,fontWeight:'bold'})}{small('Planeje seu dia sem surpresas.')}</View></View><View style={{...row,gap:8,marginTop:16}}>{[['home','Consultar','search'],['agenda','Agenda','calendar'],['alerts','Alertas','bell']].map(([id,label,icon])=><T key={id} onPress={()=>Tab(id)} accessibilityRole="button" accessibilityState={{selected:tab===id}} style={{...row,...mid,flex:1,gap:7,padding:12,borderRadius:10,borderWidth:1,borderColor:tab===id?purple:'#40335E',backgroundColor:tab===id?'#503775':card}}><Symbol kind={icon} size={20} tint={tab===id?purple:gray}/>{text(label+(id==='alerts'&&unread?' ('+Math.min(unread,99)+')':''),{fontWeight:'bold',fontSize:12})}</T>)}</View><View style={{display:tab==='home'?'flex':'none'}}><View style={box}>{small('LOCALIZAÇÃO')}<View style={{...row}}><TextInput value={q} editable={!busy} onChangeText={reset} accessibilityLabel="Buscar cidade" placeholder="Busque sua cidade" placeholderTextColor={gray} style={{flex:1,color:'white',fontSize:17,padding:10}}/>{loc&&sel&&ready&&!busy&&<T onPress={()=>toggleFav(loc)} accessibilityRole="button" accessibilityLabel={favorited?'Remover dos favoritos':'Adicionar aos favoritos'} accessibilityState={{selected:favorited}} style={{...mid,width:44,height:44,borderRadius:10,backgroundColor:favorited?'#503775':'transparent'}}>{text(favorited?'★':'☆',{fontSize:28,color:purple})}</T>}</View>{loc&&sel&&ready&&!busy&&text(favorited?'Cidade favorita':loc.gps&&!favoriteCity?'Busque a cidade pelo nome para salvá-la.':'Toque na estrela para favoritar',{fontSize:11,color:gray,paddingHorizontal:10,marginBottom:4})}{places.map(p=>button(p.name+' - '+(p.admin1||'Brasil'),()=>choose(p),false,p.id))}{loc&&!busy&&button('Atualizar · '+(loc.admin1||'Brasil'),()=>choose(loc))}{!loc&&!busy&&<><T accessibilityRole="button" onPress={useLocation} style={{...row,padding:10,gap:8,borderTopWidth:1,borderColor:'#40335E'}}><Symbol kind="pin" size={23} tint={cyan}/>{text('Usar minha localização',{color:cyan,fontWeight:'bold',fontSize:13})}</T>{text('Opcional. No navegador, envia sua posição ao BigDataCloud para identificar a cidade e uma posição aproximada ao Open-Meteo para a previsão. Não salva sua posição no histórico. Favoritos guardam apenas a cidade confirmada.',{fontSize:10,color:gray,lineHeight:15,paddingHorizontal:10})}</>}</View>{busy&&<ActivityIndicator color={purple} style={{margin:20}}/>}{!!err&&text(err,{color:'#FCD34D',marginTop:10})}{!sel&&!busy&&<Home onCity={reset} onPick={choose} favs={favs} recent={recent} removeFav={removeFav} removeRecent={removeRecent} busy={busy}/>} {sel&&<><View style={box}>{small('DATA DO COMPROMISSO')}<ScrollView horizontal>{days.map(d=>button(date(d),()=>I(data.find(v=>v.s.startsWith(d)&&hour(v.s)===hour(sel.s))||data.find(v=>v.s.startsWith(d))),sel.s.startsWith(d)))}</ScrollView>{small('HORÁRIO LOCAL')}<ScrollView horizontal>{hours.map(v=>button(hour(v.s),()=>I(v),v===sel))}</ScrollView></View><Ring p={sel.p}/><View style={mid}>{small(date(sel.s)+'/'+sel.s.slice(0,4)+' · '+hour(sel.s)+' – '+hour(sel.e))}{text((sel.p<30?'Baixa':sel.p<70?'Moderada':'Alta')+' probabilidade de chuva',{color:color(sel.p),fontWeight:'bold',marginTop:7})}</View><View style={{...row,gap:8}}>{[['PRECIPITAÇÃO',sel.m+' mm',purple],['UMIDADE',pct(sel.u),cyan]].map(([l,v,c])=><View key={l} style={{...box,flex:1}}>{small(l)}{text(v,{fontSize:23,color:c,fontWeight:'bold'})}</View>)}</View><View style={box}>{text('Monitoramento por horário',{fontWeight:'bold'})}<View style={{...row,marginTop:12}}>{near.map(v=><T key={v.s} onPress={()=>I(v)} accessibilityRole="button" style={{flex:1,...mid}}>{small(pct(v.p))}<View style={{margin:5}}>{Array.from({length:10},(_,j)=><View key={j} style={{width:18,height:5,margin:1,borderRadius:2,backgroundColor:10-j<=Math.ceil(v.p/10)?v===sel?j<5?purple:blue:'#6651A3':'#302745'}}/>)}</View>{text(hour(v.s),{fontSize:10,color:v===sel?purple:gray})}{small(date(v.s))}</T>)}</View></View><View style={box}>{text('Melhor horário próximo',{color:cyan,fontWeight:'bold'})}{best?button(date(best.s)+' · '+hour(best.s)+' · '+pct(best.p)+' de chance',()=>I(best)):small('Nenhum horário disponível nas três horas anteriores ou seguintes tem menor probabilidade.')}</View>{favoriteCity&&validCity(favoriteCity)&&button('+ SALVAR COMPROMISSO NESTE HORÁRIO',()=>{Seed({city:publicCity(favoriteCity),start:sel.s});Tab('agenda')},true)}{button('ALTERAR CONSULTA',()=>reset())}</>}</View><View style={{display:tab==='agenda'?'flex':'none'}}><Agenda active={tab==='agenda'} seed={seed} favs={favs} recent={recent} onChanged={()=>Rev(v=>v+1)}/></View><View style={{display:tab==='alerts'?'flex':'none'}}><Alerts active={tab==='alerts'} revision={revision} onUnread={Unread}/></View>{text('Open-Meteo · EPS Labs · v0.7',{color:gray,textAlign:'center',fontSize:11,marginTop:23})}{storageError&&text('Armazenamento indisponível. Favoritos e histórico podem não ser mantidos.',{color:'#FCD34D',fontSize:11,textAlign:'center',marginTop:8})}{text('Previsão horária sujeita a mudanças.',{color:gray,textAlign:'center',fontSize:11})}</ScrollView>}
+return <View style={{flex:1,backgroundColor:bg}}><ScrollView ref={scroll} style={{flex:1,backgroundColor:bg}} contentContainerStyle={{padding:17,paddingTop:12,paddingBottom:24}} keyboardShouldPersistTaps="handled"><View style={{...row,gap:10}}><View style={{...mid,width:48,height:48,borderRadius:13,backgroundColor:card,borderWidth:1,borderColor:border}}><Symbol size={36}/></View><View style={{flex:1}}>{text('Vai Chover?',{fontSize:25,color:purple,fontWeight:'bold'})}{small('Planeje seu dia sem surpresas.')}</View></View><View style={{display:tab==='home'?'flex':'none'}}><View style={box}>{small('LOCALIZAÇÃO')}<View style={{...row}}><TextInput value={q} editable={!busy} onChangeText={reset} accessibilityLabel="Buscar cidade" placeholder="Busque sua cidade" placeholderTextColor={gray} style={{flex:1,color:fg,fontSize:17,padding:10}}/>{loc&&sel&&ready&&!busy&&<T onPress={()=>toggleFav(loc)} accessibilityRole="button" accessibilityLabel={favorited?'Remover dos favoritos':'Adicionar aos favoritos'} accessibilityState={{selected:favorited}} style={{...mid,width:44,height:44,borderRadius:10,backgroundColor:favorited?selected:'transparent'}}>{text(favorited?'★':'☆',{fontSize:28,color:purple})}</T>}</View>{loc&&sel&&ready&&!busy&&text(favorited?'Cidade favorita':loc.gps&&!favoriteCity?'Busque a cidade pelo nome para salvá-la.':'Toque na estrela para favoritar',{fontSize:11,color:gray,paddingHorizontal:10,marginBottom:4})}{places.map(p=>button(p.name+' - '+(p.admin1||'Brasil'),()=>choose(p),false,p.id))}{loc&&!busy&&button('Atualizar · '+(loc.admin1||'Brasil'),()=>choose(loc))}{!loc&&!busy&&<><T accessibilityRole="button" onPress={useLocation} style={{...row,padding:10,gap:8,borderTopWidth:1,borderColor:border}}><Symbol kind="pin" size={23} tint={cyan}/>{text('Usar minha localização',{color:cyan,fontWeight:'bold',fontSize:13})}</T>{text('Opcional. No navegador, envia sua posição ao BigDataCloud para identificar a cidade e uma posição aproximada ao Open-Meteo para a previsão. Não salva sua posição no histórico. Favoritos guardam apenas a cidade confirmada.',{fontSize:10,color:gray,lineHeight:15,paddingHorizontal:10})}</>}</View>{busy&&<ActivityIndicator color={purple} style={{margin:20}}/>}{!!err&&text(err,{color:warn,marginTop:10})}{!sel&&!busy&&<Home onCity={reset} onPick={choose} favs={favs} recent={recent} removeFav={removeFav} removeRecent={removeRecent} busy={busy} active={tab==='home'}/>} {sel&&<><View style={box}>{small('DATA DO COMPROMISSO')}<ScrollView horizontal>{days.map(d=>button(date(d),()=>I(data.find(v=>v.s.startsWith(d)&&hour(v.s)===hour(sel.s))||data.find(v=>v.s.startsWith(d))),sel.s.startsWith(d)))}</ScrollView>{small('HORÁRIO LOCAL')}<ScrollView horizontal>{hours.map(v=>button(showHour(v.s),()=>I(v),v===sel))}</ScrollView></View><Ring p={sel.p}/><View style={mid}>{small(date(sel.s)+'/'+sel.s.slice(0,4)+' · '+showHour(sel.s)+' – '+showHour(sel.e))}{text((sel.p<30?'Baixa':sel.p<70?'Moderada':'Alta')+' probabilidade de chuva',{color:color(sel.p),fontWeight:'bold',marginTop:7})}</View><View style={{...row,gap:8}}>{[['PRECIPITAÇÃO',showRain(sel.m),purple],['UMIDADE',pct(sel.u),cyan]].map(([l,v,c])=><View key={l} style={{...box,flex:1}}>{small(l)}{text(v,{fontSize:23,color:c,fontWeight:'bold'})}</View>)}</View><View style={box}>{text('Monitoramento por horário',{fontWeight:'bold'})}<View style={{...row,marginTop:12}}>{near.map(v=><T key={v.s} onPress={()=>I(v)} accessibilityRole="button" style={{flex:1,...mid}}>{small(pct(v.p))}<View style={{margin:5}}>{Array.from({length:10},(_,j)=><View key={j} style={{width:18,height:5,margin:1,borderRadius:2,backgroundColor:10-j<=Math.ceil(v.p/10)?v===sel?j<5?purple:blue:secondary:track}}/>)}</View>{text(showHour(v.s),{fontSize:10,color:v===sel?purple:gray})}{small(date(v.s))}</T>)}</View></View><View style={box}>{text('Melhor horário próximo',{color:cyan,fontWeight:'bold'})}{best?button(date(best.s)+' · '+showHour(best.s)+' · '+pct(best.p)+' de chance',()=>I(best)):small('Nenhum horário disponível nas três horas anteriores ou seguintes tem menor probabilidade.')}</View>{favoriteCity&&validCity(favoriteCity)&&button('+ SALVAR COMPROMISSO NESTE HORÁRIO',()=>{Seed({city:publicCity(favoriteCity),start:sel.s});goTab('agenda')},true)}{button('ALTERAR CONSULTA',()=>reset())}</>}</View><View style={{display:tab==='agenda'?'flex':'none'}}><Agenda active={tab==='agenda'} seed={seed} favs={favs} recent={recent} onChanged={()=>Rev(v=>v+1)}/></View><View style={{display:tab==='alerts'?'flex':'none'}}><Alerts active={tab==='alerts'} revision={revision} onUnread={Unread}/></View><View style={{display:tab==='settings'?'flex':'none'}}><Settings onChange={onChangeSettings} onWipe={onWipe} onClear={clearCities} favs={favs} recent={recent} working={working||clearing||busy} notice={privacyNotice||notice}/></View>{text('Open-Meteo · EPS Labs · v0.8',{color:gray,textAlign:'center',fontSize:11,marginTop:23})}{storageError&&text('Armazenamento indisponível. Favoritos e histórico podem não ser mantidos.',{color:warn,fontSize:11,textAlign:'center',marginTop:8})}{text('Previsão horária sujeita a mudanças.',{color:gray,textAlign:'center',fontSize:11})}</ScrollView><BottomNav tab={tab} onChange={goTab} unread={unread}/></View>}
