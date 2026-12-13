@@ -38,7 +38,8 @@
           "imageWidth": 200,
           "resizeMode": "contain"
         }
-      ]
+      ],
+      "expo-iap"
     ],
     "owner": "epslabss-team",
     "extra": {
