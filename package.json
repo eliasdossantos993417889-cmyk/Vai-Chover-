@@ -24,5 +24,16 @@
     "react-native-safe-area-context": "~5.7.0",
     "react-native-svg": "15.15.4",
     "react-native-web": "~0.21.0"
+  },
+  "overrides": {
+    "@expo/fingerprint": {
+      "minimatch": "11.0.13"
+    },
+    "react-native-svg": {
+      "css-select": "7.0.0"
+    },
+    "css-select": {
+      "css-what": "8.1.0"
+    }
   }
 }
