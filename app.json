@@ -24,7 +24,8 @@
           "isAndroidBackgroundLocationEnabled": false,
           "isAndroidForegroundServiceEnabled": false
         }
-      ]
+      ],
+      "expo-background-task"
     ],
     "owner": "epslabss-team",
     "extra": {
