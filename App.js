@@ -6,6 +6,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {SafeAreaProvider,SafeAreaView} from 'react-native-safe-area-context';
 import { fetchProtectedWeather } from './weather-client';
 import { stateCode, toForecast } from './forecast-adapter';
+import { searchMunicipalities, confirmMunicipality, sameMunicipality, municipalityLicense } from './municipality-search';
 const forecastSource=Platform.OS==='android'?'Visual Crossing Weather':'Open-Meteo';
 const bg='#100D20',card='#201A36',purple='#C084FC',blue='#818CF8',cyan='#22D3EE',gray='#A09AB5';
 const row={flexDirection:'row',alignItems:'center'},mid={alignItems:'center',justifyContent:'center'},box={backgroundColor:card,borderRadius:12,padding:12,marginTop:12};
@@ -115,9 +116,15 @@ return <View accessible accessibilityLabel="Ilustração de uma cidade ribeirinh
 }
 
 const labelCity=p=>p.name+' · '+(p.admin1||'Brasil');
-const same=(a,b)=>a&&b&&String(a.id)===String(b.id);
+const same=(a,b)=>Platform.OS==='android'?sameMunicipality(a,b):a&&b&&String(a.id)===String(b.id);
 const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 const publicCity=p=>({id:p.id,name:p.name,admin1:p.admin1,latitude:p.latitude,longitude:p.longitude,timezone:p.timezone});
+async function findCities(query,count=5){
+ if(Platform.OS==='android')return {results:searchMunicipalities(query,count)};
+ return get('https://geocoding-api.open-meteo.com/v1/search?count='+count+'&language=pt&countryCode=BR&name='+encodeURIComponent(query.trim()));
+}
+function uniqueCities(items){return items.filter((p,i)=>items.findIndex(x=>same(x,p))===i);}
+function equivalentZones(a,b){try{return new Intl.DateTimeFormat('en',{timeZone:a}).resolvedOptions().timeZone===new Intl.DateTimeFormat('en',{timeZone:b}).resolvedOptions().timeZone}catch(e){return false}}
 function SavedCities({title,items,onPick,onRemove,icon,busy}){
 const {bg,card,purple,blue,cyan,gray,fg,border,selected,track,secondary,action,warn,low,high,white,text,small,box,button,color,showHour,agendaInput,light,prefs:uiPrefs,motion:uiMotion,rain:showRain}=useUI();
 
@@ -178,7 +185,7 @@ async function protectedForecast(city){
  return toForecast(await fetchProtectedWeather(target.name,uf));
 }
 async function agendaWeather(city){
- if(Platform.OS==='android'){const f=await protectedForecast(city);if(city.timezone&&f.timezone!==city.timezone)throw Error('Fuso da cidade divergente. Consulte a cidade novamente.');return f;}
+ if(Platform.OS==='android'){const f=await protectedForecast(city);if(city.timezone&&!equivalentZones(f.timezone,city.timezone))throw Error('Fuso da cidade divergente. Consulte a cidade novamente.');return f;}
 return get('https://api.open-meteo.com/v1/forecast?latitude='+city.latitude+'&longitude='+city.longitude+'&hourly=precipitation_probability&current=temperature_2m&forecast_days=16&timezone=auto');
 }
 
@@ -376,7 +383,7 @@ E(()=>{let live=true;AsyncStorage.getItem(agendaKey).then(raw=>{if(!live)return;
 E(()=>{if(seed){G({...blankEvent(),city:seed.city,query:seed.city.name,day:formatDay(seed.start),time:hour(seed.start)});ER('');U([]);RM(null)}},[seed]);
 const query=draft?.query||'',chosen=draft?.city;
 E(()=>{U([]);ES('');if(!active||!draft||chosen||query.trim().length<2){SS(false);return}
-let live=true;SS(true);const timer=setTimeout(async()=>{try{const r=await get('https://geocoding-api.open-meteo.com/v1/search?count=5&language=pt&countryCode=BR&name='+encodeURIComponent(query.trim()));if(live){U(r.results||[]);if(!r.results?.length)ES('Cidade não encontrada.')}}catch(e){if(live)ES('Não foi possível buscar cidades.')}finally{if(live)SS(false)}},400);
+let live=true;SS(true);const timer=setTimeout(async()=>{try{const r=await findCities(query);if(live){U(r.results||[]);if(!r.results?.length)ES('Cidade não encontrada.')}}catch(e){if(live)ES('Não foi possível buscar cidades.')}finally{if(live)SS(false)}},400);
 return()=>{live=false;clearTimeout(timer)}},[active,query,chosen,!!draft]);
 E(()=>{if(!active||!loaded)return;let live=true;const cities=[...new Map(entries.map(e=>[String(e.city.id),e.city])).values()];if(!cities.length){W({});LD(false);UP('');return}
 LD(true);
@@ -408,7 +415,7 @@ if(await persist(next)){G(null);U([])}
 }catch(e){ER(e.message)}
 }
 async function deleteEvent(){if(await persist(entries.filter(x=>x.id!==remove)))RM(null)}
-const shortcuts=[...new Map([...favs,...recent].filter(validCity).map(p=>[String(p.id),p])).values()].slice(0,6);
+const shortcuts=uniqueCities([...favs,...recent].filter(validCity)).slice(0,6);
 const ordered=[...entries].sort((a,b)=>{const ap=localStamp(a.end)<=localStamp(cityNow(a.city.timezone)||'0001-01-01T00:00'),bp=localStamp(b.end)<=localStamp(cityNow(b.city.timezone)||'0001-01-01T00:00');return Number(ap)-Number(bp)||a.start.localeCompare(b.start)});
 return <View>
 <View style={{...row,justifyContent:'space-between',marginTop:17,gap:6}}><View style={{flex:1}}>{text('Meus compromissos',{fontSize:22,fontWeight:'bold'})}{small('Planeje seus horários com a previsão de chuva.')}</View>{loaded&&!storeFail&&button('+ Novo',newEvent,true)}</View>
@@ -474,7 +481,7 @@ return <View>
 <View style={box}><View style={{...row,gap:12}}><BrandIcon size={72}/><View style={{flex:1}}>{text('Vai Chover?',{fontSize:18,fontWeight:'bold',color:purple})}{small('EPS Labs · Aurora Storm · Versão 0.9.3')}</View></View>{button('Visualizar tela de abertura',()=>SP(true))}<Modal visible={splashPreview} animationType="none" onRequestClose={()=>SP(false)}><SafeAreaView style={{flex:1,backgroundColor:'#0B1024'}}><SplashVisual onClose={()=>SP(false)}/></SafeAreaView></Modal>
 {text('Planeje compromissos com previsões horárias de precipitação. As probabilidades podem mudar e não substituem alertas oficiais.',{fontSize:12,color:gray,lineHeight:19,marginTop:12})}
 {button('Dados meteorológicos · '+forecastSource,()=>Linking.openURL(Platform.OS==='android'?'https://www.visualcrossing.com/':'https://open-meteo.com/').catch(()=>{}))}
-{button('Geocodificação Web · BigDataCloud',()=>Linking.openURL('https://www.bigdatacloud.com/').catch(()=>{}))}
+{Platform.OS==='android'?<>{button('Base de municípios · origem dos dados',()=>Linking.openURL('https://github.com/kelvins/municipios-brasileiros').catch(()=>{}))}{small(municipalityLicense)}</>:button('Geocodificação Web · BigDataCloud',()=>Linking.openURL('https://www.bigdatacloud.com/').catch(()=>{}))}
 {small('Protótipo em desenvolvimento. Licenciamento comercial e política de privacidade de publicação ainda serão definidos.')}
 </View></View>
 }
@@ -555,7 +562,7 @@ let [q,Q]=S(''),[places,P]=S([]),[loc,L]=S(null),[data,D]=S([]),[sel,I]=S(null),
 const scroll=React.useRef(null),clearLock=React.useRef(false);
 function goTab(id){Tab(id);scroll.current?.scrollTo({y:0,animated:false})}
 async function clearCities(kind){if(clearLock.current||busy||!ready||storageError)return false;clearLock.current=true;CL(true);PN('');try{const next={favs:kind==='favs'?[]:favs,recent:kind==='recent'?[]:recent};await persistCities(next);F(next.favs);H(next.recent);PN(kind==='favs'?'Favoritos apagados.':'Histórico de pesquisas apagado.');return true}catch(e){PN('Não foi possível excluir os dados. Tente novamente.');return false}finally{clearLock.current=false;CL(false)}}
-E(()=>{let alive=true;AsyncStorage.getItem(storageKey).then(raw=>{if(!alive)return;const v=raw?JSON.parse(raw):{};F(Array.isArray(v.favs)?v.favs:[]);H(Array.isArray(v.recent)?v.recent:[])}).catch(()=>{if(alive)SE(true)}).finally(()=>{if(alive)J(true)});return()=>{alive=false}},[]);
+E(()=>{let alive=true;AsyncStorage.getItem(storageKey).then(raw=>{if(!alive)return;const v=raw?JSON.parse(raw):{};F(Array.isArray(v.favs)?uniqueCities(v.favs.filter(validCity)):[]);H(Array.isArray(v.recent)?uniqueCities(v.recent.filter(validCity)):[])}).catch(()=>{if(alive)SE(true)}).finally(()=>{if(alive)J(true)});return()=>{alive=false}},[]);
 E(()=>{if(ready&&!storageError&&!privacyReset)persistCities({favs,recent}).catch(()=>SE(true))},[favs,recent,ready,storageError]);
 function removeFav(p){F(items=>items.filter(x=>!same(x,p)))}
 function removeRecent(p){H(items=>items.filter(x=>!same(x,p)))}
@@ -586,17 +593,17 @@ else{const [v]=await Location.reverseGeocodeAsync({latitude,longitude});if(v){na
 }catch(e){}
 let confirmed=null;
 if(name!=='Minha localização'){
-try{const g=await get('https://geocoding-api.open-meteo.com/v1/search?count=20&language=pt&countryCode=BR&name='+encodeURIComponent(name));
+try{if(Platform.OS==='android'){const match=confirmMunicipality(name,admin1,latitude,longitude);if(match)confirmed=publicCity(match);}else{const g=await findCities(name,20);
 const matches=(g.results||[]).filter(v=>norm(v.name)===norm(name)&&norm(v.admin1)===norm(admin1)&&Number.isFinite(v.latitude)&&Number.isFinite(v.longitude));
 const distance=v=>Math.hypot(v.latitude-latitude,(v.longitude-longitude)*Math.cos(latitude*Math.PI/180));
 matches.sort((a,b)=>distance(a)-distance(b));
-if(matches.length&&distance(matches[0])<0.5)confirmed=publicCity(matches[0]);
+if(matches.length&&distance(matches[0])<0.5)confirmed=publicCity(matches[0]);}
 }catch(e){}
 }
 await choose({id:'gps',name,admin1,latitude:Math.round(latitude*100)/100,longitude:Math.round(longitude*100)/100,gps:true,publicCity:confirmed});
 }catch(e){X(e.message||'Não foi possível acessar sua localização.')}finally{B(false)}
 }
-E(()=>{if(loc||q.trim().length<2)return;let live=true,id=setTimeout(async()=>{try{let g=await get('https://geocoding-api.open-meteo.com/v1/search?count=5&language=pt&countryCode=BR&name='+encodeURIComponent(q.trim()));if(live){P(g.results||[]);X(g.results?.length?'':'Cidade não encontrada')}}catch(e){if(live)X(e.message)}},450);return()=>{live=false;clearTimeout(id)}},[q,loc]);
+E(()=>{if(loc||q.trim().length<2)return;let live=true,id=setTimeout(async()=>{try{let g=await findCities(q);if(live){P(g.results||[]);X(g.results?.length?'':'Cidade não encontrada')}}catch(e){if(live)X(e.message)}},450);return()=>{live=false;clearTimeout(id)}},[q,loc]);
 async function choose(p){L(p);Q(p.name);P([]);D([]);I(null);X('');B(true);try{let f=Platform.OS==='android'?await protectedForecast(p):await get('https://api.open-meteo.com/v1/forecast?latitude='+p.latitude+'&longitude='+p.longitude+'&hourly=precipitation_probability,precipitation,relative_humidity_2m&current=temperature_2m&forecast_days=16&timezone=auto'),h=f.hourly,r=h.time.slice(1).map((e,i)=>({s:h.time[i],e,p:h.precipitation_probability[i+1],m:h.precipitation[i+1],u:h.relative_humidity_2m[Platform.OS==='android'?i+1:i]})).filter(v=>v.e>f.current.time&&v.p!=null&&v.m!=null);if(!r.length)throw Error('Previsão indisponível');D(r);I(r[0]);L({...p,timezone:f.timezone||p.timezone});if(!p.gps)H(items=>[p,...items.filter(x=>!same(x,p))].slice(0,6))}catch(e){X(e.message)}finally{B(false)}}
 let days=[...new Set(data.map(v=>v.s.slice(0,10)))],hours=sel?data.filter(v=>v.s.slice(0,10)===sel.s.slice(0,10)):[],i=data.indexOf(sel),near=i<0?[]:data.slice(Math.max(0,i-3),i+4).filter(v=>Math.abs(Date.parse(v.s+'Z')-Date.parse(sel.s+'Z'))<=10800000),best=near.filter(v=>sel&&v.p<sel.p).sort((a,b)=>a.p-b.p||a.m-b.m)[0];
 const favoriteCity=loc?.gps?loc.publicCity:loc,favorited=!!favoriteCity&&favs.some(p=>same(p,favoriteCity));
