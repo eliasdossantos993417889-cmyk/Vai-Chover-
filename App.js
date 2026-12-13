@@ -90,7 +90,13 @@ const brandSource=key=>Platform.OS==='android'?localBrandAssets[key]:{uri:brandA
 function BrandHeader(){
 const {purple,gray,text,small}=useUI();
 const [failed,F]=S(false);
-return failed?<View style={{...row,gap:10,paddingVertical:8}}><Symbol size={44}/><View style={{flex:1}}>{text('Vai Chover?',{fontSize:25,color:purple,fontWeight:'bold'})}{small('Planeje seu dia sem surpresas.')}</View></View>:<View style={{alignItems:'center',backgroundColor:'#0C081A',borderRadius:14,overflow:'hidden',padding:8}}><Image source={brandSource('logo')} accessibilityLabel="Vai Chover? Planeje seu dia sem surpresas." resizeMode="contain" onError={()=>F(true)} style={{width:'100%',maxWidth:460,aspectRatio:3}}/></View>
+const [frameWidth,setFrameWidth]=S(0);
+if(failed)return <View style={{...row,gap:10,paddingVertical:8}}><Symbol size={44}/><View style={{flex:1}}>{text('Vai Chover?',{fontSize:25,color:purple,fontWeight:'bold'})}{small('Planeje seu dia sem surpresas.')}</View></View>;
+if(Platform.OS==='android'){
+const imageWidth=Math.max(0,Math.min(460,frameWidth-16));
+return <View onLayout={e=>setFrameWidth(e.nativeEvent.layout.width)} style={{width:'100%',maxWidth:476,alignSelf:'center',alignItems:'center',justifyContent:'center',backgroundColor:'#0C081A',borderRadius:14,overflow:'hidden',padding:8}}>{imageWidth>0?<Image source={brandSource('logo')} accessibilityLabel="Vai Chover? Planeje seu dia sem surpresas." resizeMode="contain" onError={()=>F(true)} style={{width:imageWidth,height:imageWidth/3,flexGrow:0,flexShrink:0}}/>:<View style={{height:96,width:'100%'}}/>}</View>;
+}
+return <View style={{alignItems:'center',backgroundColor:'#0C081A',borderRadius:14,overflow:'hidden',padding:8}}><Image source={brandSource('logo')} accessibilityLabel="Vai Chover? Planeje seu dia sem surpresas." resizeMode="contain" onError={()=>F(true)} style={{width:'100%',maxWidth:460,aspectRatio:3}}/></View>
 }
 function BrandIcon({size=60}){
 const [failed,F]=S(false);
