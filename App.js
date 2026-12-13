@@ -126,7 +126,7 @@ async function findCities(query,count=5){
  return get('https://geocoding-api.open-meteo.com/v1/search?count='+count+'&language=pt&countryCode=BR&name='+encodeURIComponent(query.trim()));
 }
 function uniqueCities(items){return items.filter((p,i)=>items.findIndex(x=>same(x,p))===i);}
-function equivalentZones(a,b){try{return new Intl.DateTimeFormat('en',{timeZone:a}).resolvedOptions().timeZone===new Intl.DateTimeFormat('en',{timeZone:b}).resolvedOptions().timeZone}catch(e){return false}}
+const {equivalentForecastZones:equivalentZones}=require('./forecast-zones');
 function SavedCities({title,items,onPick,onRemove,icon,busy}){
 const {bg,card,purple,blue,cyan,gray,fg,border,selected,track,secondary,action,warn,low,high,white,text,small,box,button,color,showHour,agendaInput,light,prefs:uiPrefs,motion:uiMotion,rain:showRain}=useUI();
 
