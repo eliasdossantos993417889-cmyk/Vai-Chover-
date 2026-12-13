@@ -14,7 +14,11 @@
       "blockedPermissions": [
         "android.permission.ACCESS_BACKGROUND_LOCATION",
         "android.permission.FOREGROUND_SERVICE_LOCATION"
-      ]
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/android-adaptive.png",
+        "backgroundColor": "#0C081A"
+      }
     },
     "plugins": [
       "expo-notifications",
@@ -25,13 +29,23 @@
           "isAndroidForegroundServiceEnabled": false
         }
       ],
-      "expo-background-task"
+      "expo-background-task",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#0C081A",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain"
+        }
+      ]
     ],
     "owner": "epslabss-team",
     "extra": {
       "eas": {
         "projectId": "8b4f32da-a9a2-414d-a0df-7cdc79c01c10"
       }
-    }
+    },
+    "icon": "./assets/android-icon.png"
   }
 }
