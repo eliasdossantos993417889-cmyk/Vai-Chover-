@@ -82,20 +82,22 @@ return <Svg width={size} height={size} viewBox="0 0 26 26"><Defs><LinearGradient
 
 const brandRoot='https://raw.githubusercontent.com/eliasdossantos993417889-cmyk/Vai-Chover-/6fb630873d6a1b7a4eac538ba46e75f2b76f1bae/assets/';
 const brandAssets={logo:brandRoot+'logo.jpg',icon:brandRoot+'icon-preview.jpg',city:brandRoot+'city.jpg',splash:brandRoot+'splash.jpg'};
+const localBrandAssets={logo:require('./assets/logo.jpg'),icon:require('./assets/icon-preview.jpg'),city:require('./assets/city.jpg'),splash:require('./assets/splash.jpg')};
+const brandSource=key=>Platform.OS==='android'?localBrandAssets[key]:{uri:brandAssets[key]};
 function BrandHeader(){
 const {purple,gray,text,small}=useUI();
 const [failed,F]=S(false);
-return failed?<View style={{...row,gap:10,paddingVertical:8}}><Symbol size={44}/><View style={{flex:1}}>{text('Vai Chover?',{fontSize:25,color:purple,fontWeight:'bold'})}{small('Planeje seu dia sem surpresas.')}</View></View>:<View style={{alignItems:'center',backgroundColor:'#0C081A',borderRadius:14,overflow:'hidden',padding:8}}><Image source={{uri:brandAssets.logo}} accessibilityLabel="Vai Chover? Planeje seu dia sem surpresas." resizeMode="contain" onError={()=>F(true)} style={{width:'100%',maxWidth:460,aspectRatio:3}}/></View>
+return failed?<View style={{...row,gap:10,paddingVertical:8}}><Symbol size={44}/><View style={{flex:1}}>{text('Vai Chover?',{fontSize:25,color:purple,fontWeight:'bold'})}{small('Planeje seu dia sem surpresas.')}</View></View>:<View style={{alignItems:'center',backgroundColor:'#0C081A',borderRadius:14,overflow:'hidden',padding:8}}><Image source={brandSource('logo')} accessibilityLabel="Vai Chover? Planeje seu dia sem surpresas." resizeMode="contain" onError={()=>F(true)} style={{width:'100%',maxWidth:460,aspectRatio:3}}/></View>
 }
 function BrandIcon({size=60}){
 const [failed,F]=S(false);
-return failed?<Symbol size={size}/>:<Image source={{uri:brandAssets.icon}} accessibilityLabel="Ícone do Vai Chover?" resizeMode="contain" onError={()=>F(true)} style={{width:size,height:size,borderRadius:Math.round(size*.22)}}/>
+return failed?<Symbol size={size}/>:<Image source={brandSource('icon')} accessibilityLabel="Ícone do Vai Chover?" resizeMode="contain" onError={()=>F(true)} style={{width:size,height:size,borderRadius:Math.round(size*.22)}}/>
 }
 function SplashVisual({loading=false,onClose}){
 const [failed,F]=S(false);
 const {text}=useUI();
 return <View style={{flex:1,backgroundColor:'#0B1024',alignItems:'center',justifyContent:'center'}}>
-{failed?<View style={{flex:1,...mid,padding:24}}><BrandIcon size={120}/><Text style={{color:'#F5F3FF',fontSize:28,fontWeight:'bold',marginTop:16}}>Vai Chover?</Text><Text style={{color:'#DDD6FE',marginTop:8}}>Planeje seu dia sem surpresas.</Text></View>:<Image source={{uri:brandAssets.splash}} accessibilityLabel="Tela de abertura Vai Chover?, cidade chuvosa ao entardecer e assinatura EPS Labs" resizeMode="contain" onError={()=>F(true)} style={{width:'100%',flex:1}}/>}
+{failed?<View style={{flex:1,...mid,padding:24}}><BrandIcon size={120}/><Text style={{color:'#F5F3FF',fontSize:28,fontWeight:'bold',marginTop:16}}>Vai Chover?</Text><Text style={{color:'#DDD6FE',marginTop:8}}>Planeje seu dia sem surpresas.</Text></View>:<Image source={brandSource('splash')} accessibilityLabel="Tela de abertura Vai Chover?, cidade chuvosa ao entardecer e assinatura EPS Labs" resizeMode="contain" onError={()=>F(true)} style={{width:'100%',flex:1}}/>}
 {loading&&<View accessible accessibilityLabel="Carregando preferências" style={{...row,justifyContent:'center',padding:9,gap:8}}><ActivityIndicator color="#22D3EE" size="small"/><Text style={{color:'#DDD6FE',fontSize:12}}>Carregando…</Text></View>}
 {onClose&&<T accessibilityRole="button" onPress={onClose} style={{position:'absolute',top:12,right:12,paddingHorizontal:17,paddingVertical:11,backgroundColor:'#201A36',borderRadius:12,borderWidth:1,borderColor:'#818CF8'}}><Text style={{color:'#F5F3FF',fontWeight:'bold'}}>Fechar</Text></T>}
 </View>
@@ -106,7 +108,7 @@ const [failed,F]=S(false);
 const rain=React.useRef(new Animated.Value(0)).current;
 E(()=>{if(!motion||!active){rain.setValue(0);return}const anim=Animated.loop(Animated.timing(rain,{toValue:1,duration:1700,useNativeDriver:Platform.OS!=='web',easing:t=>t}));anim.start();return()=>{anim.stop();rain.setValue(0)}},[motion,active,rain]);
 return <View accessible accessibilityLabel="Ilustração de uma cidade ribeirinha sob a chuva ao entardecer" style={{aspectRatio:1.85,overflow:'hidden',borderRadius:17,borderWidth:1,borderColor:border,backgroundColor:'#151127',marginTop:15}}>
-{failed?<View style={{flex:1,...mid,gap:10}}><Symbol size={64}/><Text style={{color:'#DDD6FE'}}>Aurora Storm</Text></View>:<Image source={{uri:brandAssets.city}} resizeMode="cover" onError={()=>F(true)} style={{width:'100%',height:'100%'}}/>}
+{failed?<View style={{flex:1,...mid,gap:10}}><Symbol size={64}/><Text style={{color:'#DDD6FE'}}>Aurora Storm</Text></View>:<Image source={brandSource('city')} resizeMode="cover" onError={()=>F(true)} style={{width:'100%',height:'100%'}}/>}
 {motion&&active&&<Animated.View pointerEvents="none" style={{position:'absolute',left:0,right:0,top:-70,bottom:0,transform:[{translateY:rain.interpolate({inputRange:[0,1],outputRange:[0,70]})}]}}><Svg width="100%" height="100%" viewBox="0 0 320 286" preserveAspectRatio="xMidYMid slice">{Array.from({length:5},(_,j)=>Array.from({length:16},(_,i)=><Line key={j+'-'+i} x1={i*21+(j%2)*7} y1={j*70+(i*17)%50} x2={i*21+(j%2)*7-6} y2={j*70+(i*17)%50+13} stroke="#C7D2FE" strokeWidth=".65" opacity=".23"/>))}</Svg></Animated.View>}
 <View pointerEvents="none" style={{position:'absolute',right:9,bottom:9,backgroundColor:'rgba(12,8,26,0.8)',paddingHorizontal:8,paddingVertical:5,borderRadius:6}}><Text style={{color:'#DDD6FE',fontSize:10,letterSpacing:1}}>AURORA STORM</Text></View>
 </View>
